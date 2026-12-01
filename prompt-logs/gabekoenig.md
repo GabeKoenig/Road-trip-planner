@@ -11,3 +11,10 @@
 
 **Summary of response:** Used the confirmed GitHub username for the required student prompt log.
 **Files changed:** `prompt-logs/gabekoenig.md`
+
+## 2026-12-01 14:36 (local time)
+**Prompt:**
+> I have 105 staged changes showing up for every change I've made in my entire file explorer. I want that all gone so I can just worry about doing this roat trip planner project
+
+**Summary of response:** Unstaged the accidental changes in the enclosing repository without deleting any files, leaving the Road trip planner repository separate.
+**Files changed:** `prompt-logs/gabekoenig.md`
