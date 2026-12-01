@@ -18,3 +18,10 @@
 
 **Summary of response:** Unstaged the accidental changes in the enclosing repository without deleting any files, leaving the Road trip planner repository separate.
 **Files changed:** `prompt-logs/gabekoenig.md`
+
+## 2026-12-01 14:40 (local time)
+**Prompt:**
+> how do i get it so that when i use the source control page it shows my road trip repository and not cce 270
+
+**Summary of response:** Explained how to open the Road trip folder as the VS Code workspace so Source Control uses its Git repository.
+**Files changed:** `prompt-logs/gabekoenig.md`
