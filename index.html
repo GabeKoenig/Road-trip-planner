@@ -151,6 +151,41 @@
                 <div class="summary-metric"><span class="metric-icon metric-arrival">⚑</span><div><span class="metric-label">EST. ARRIVAL</span><strong id="route-arrival">Today, 1:54 PM</strong></div></div>
               </div>
               <p class="provider-note" id="provider-note">Sample route for preview. Calculate a route to request current directions.</p>
+
+              <section class="place-finder" aria-labelledby="place-finder-title">
+                <div class="place-finder-heading">
+                  <div>
+                    <p class="eyebrow eyebrow-muted">PLACES NEAR YOUR ROUTE</p>
+                    <h3 id="place-finder-title">Find a stop</h3>
+                  </div>
+                  <span class="place-provider">OpenStreetMap data</span>
+                </div>
+                <div class="place-categories" id="place-categories" role="group" aria-label="Place category">
+                  <button type="button" class="place-category" data-place-category="fuel" aria-pressed="true">Gas stations</button>
+                  <button type="button" class="place-category" data-place-category="fastfood" aria-pressed="false">Fast food</button>
+                  <button type="button" class="place-category" data-place-category="restaurants" aria-pressed="false">Restaurants &amp; cafes</button>
+                  <button type="button" class="place-category" data-place-category="hotels" aria-pressed="false">Hotels</button>
+                  <button type="button" class="place-category" data-place-category="restareas" aria-pressed="false">Rest areas</button>
+                  <button type="button" class="place-category" data-place-category="attractions" aria-pressed="false">Attractions</button>
+                </div>
+                <div class="place-search-controls">
+                  <label class="field-label" for="place-query">Optional name or brand
+                    <input id="place-query" type="search" maxlength="80" placeholder="e.g. Chevron, Marriott, In-N-Out">
+                  </label>
+                  <label class="field-label place-radius-label" for="place-radius">Search corridor
+                    <select id="place-radius">
+                      <option value="2">Within 2 mi</option>
+                      <option value="5" selected>Within 5 mi</option>
+                      <option value="10">Within 10 mi</option>
+                      <option value="20">Within 20 mi</option>
+                    </select>
+                  </label>
+                  <button class="button button-dark button-small" id="find-places" type="button">Find places</button>
+                </div>
+                <p class="place-status" id="place-status" role="status" aria-live="polite">Search near your planned route to see nearby options and map pins.</p>
+                <div class="place-results-label" id="place-results-label"></div>
+                <div class="place-results" id="place-results"></div>
+              </section>
             </section>
 
             <section class="card stops-card" aria-labelledby="stops-title">
@@ -172,8 +207,14 @@
                       <option value="rest">Rest break</option><option value="meal">Meal</option><option value="fuel">Fuel</option><option value="overnight">Overnight</option><option value="custom">Custom</option>
                     </select>
                   </label>
-                  <label class="field-label duration-input" for="new-stop-duration">Duration (min)
-                    <input id="new-stop-duration" type="number" min="0" max="10080" value="30">
+                  <label class="field-label duration-input" for="new-stop-duration">Duration
+                    <span class="duration-controls">
+                      <input id="new-stop-duration" type="number" min="0" max="10080" step="1" value="15">
+                      <select id="new-stop-duration-unit" aria-label="New stop duration unit">
+                        <option value="minutes" selected>minutes</option>
+                        <option value="hours">hours</option>
+                      </select>
+                    </span>
                   </label>
                 </div>
                 <div class="add-stop-actions">

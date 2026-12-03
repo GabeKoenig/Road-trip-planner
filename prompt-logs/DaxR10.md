@@ -4,3 +4,10 @@
 
 **Summary of response:** Built a self-contained browser MVP for trip routing, stops, fuel, timeline, budget, packing, local save/import/export, and print. Added setup/provider notes and launched the app locally for preview.
 **Files changed:** `index.html`, `styles.css`, `app.js`, `README.md`, `prompt-logs/DaxR10.md`
+
+## 2026-12-03 14:50 (local time)
+**Prompt:**
+> for the stops along the way we need options of minutes and hours for durations. it would also be nice to have potential options of specified gas stations or hotels or fastfood resturaunts, etc for any of the options for "stops along the way" that are near our route that we travel. can they show up on a map and we can click on it showing how many extra mins or hours it takes to get there and back on track to our designated route?
+
+**Summary of response:** Added minute/hour stop durations, categorized nearby-place searches with optional brand filters, map pins, round-trip detour estimates, and place-to-stop integration. Documented provider limits and fixed route invalidation so changed routes must be recalculated before nearby-place searches.
+**Files changed:** `app.js`, `index.html`, `styles.css`, `README.md`, `spec.md`, `prompt-logs/DaxR10.md`

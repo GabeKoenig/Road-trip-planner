@@ -7,6 +7,7 @@
   const LITERS_PER_GALLON = 3.785411784;
   const KILOMETERS_PER_MILE = 1 / MILES_PER_KILOMETER;
   const LITERS_PER_100KM_TO_MPG = 235.214583;
+  const MAX_NEARBY_PLACES = 100;
   const DEFAULT_PACKING = [
     "Driver's license",
     "Phone charger",
@@ -24,6 +25,56 @@
     attraction: "Attraction",
     custom: "Custom stop"
   };
+  const PLACE_CATEGORIES = {
+    fuel: {
+      label: "Gas stations",
+      marker: "G",
+      stopType: "fuel",
+      durationMinutes: 15,
+      durationUnit: "minutes",
+      filters: ["[amenity=fuel]"]
+    },
+    fastfood: {
+      label: "Fast food",
+      marker: "F",
+      stopType: "meal",
+      durationMinutes: 45,
+      durationUnit: "minutes",
+      filters: ["[amenity=fast_food]"]
+    },
+    restaurants: {
+      label: "Restaurants & cafes",
+      marker: "R",
+      stopType: "meal",
+      durationMinutes: 60,
+      durationUnit: "minutes",
+      filters: ["[amenity=restaurant]", "[amenity=cafe]"]
+    },
+    hotels: {
+      label: "Hotels",
+      marker: "H",
+      stopType: "overnight",
+      durationMinutes: 8 * 60,
+      durationUnit: "hours",
+      filters: ["[tourism~\"^(hotel|motel|hostel|guest_house)$\"]"]
+    },
+    restareas: {
+      label: "Rest areas",
+      marker: "S",
+      stopType: "rest",
+      durationMinutes: 15,
+      durationUnit: "minutes",
+      filters: ["[highway~\"^(services|rest_area)$\"]"]
+    },
+    attractions: {
+      label: "Attractions",
+      marker: "A",
+      stopType: "sightseeing",
+      durationMinutes: 60,
+      durationUnit: "hours",
+      filters: ["[tourism~\"^(attraction|museum|viewpoint|zoo|theme_park)$\"]"]
+    }
+  };
   const $ = (selector) => document.querySelector(selector);
   const $$ = (selector) => Array.from(document.querySelectorAll(selector));
 
@@ -32,6 +83,17 @@
   let dirty = false;
   let map = null;
   let mapLayers = null;
+  let placeLayers = null;
+  let detourLayers = null;
+  let nearbyPlaces = [];
+  let placeResultsCategory = null;
+  let placeResultsRadius = null;
+  let placeSearchStatus = "Search near your planned route to see nearby options and map pins.";
+  let selectedPlaceCategory = "fuel";
+  let selectedPlaceId = null;
+  let selectedDetour = null;
+  let placeSearchToken = 0;
+  let pendingStopPlace = null;
   let lastGeocodeAt = 0;
   let chosenLocationIndex = 0;
   let chooseLocationResolve = null;
@@ -99,6 +161,7 @@
         geocodeStatus: "demo",
         type: "fuel",
         durationMinutes: 30,
+        durationUnit: "minutes",
         isWaypoint: true,
         isOvernight: false,
         fuelAddedGallons: 0,
@@ -175,6 +238,10 @@
     if (!hours) return `${minutes} min`;
     if (!minutes) return `${hours} hr`;
     return `${hours} hr ${String(minutes).padStart(2, "0")} min`;
+  }
+
+  function formatStopDuration(minutes) {
+    return formatDuration(Math.max(0, Number(minutes) || 0) * 60);
   }
 
   function formatClock(date) {
@@ -442,7 +509,7 @@
       points.push({
         type: "stop",
         name: stop.name || "Planned stop",
-        detail: `${STOP_LABELS[stop.type] || "Stop"} · ${Math.max(0, Number(stop.durationMinutes) || 0)} min`,
+        detail: `${STOP_LABELS[stop.type] || "Stop"} · ${formatStopDuration(stop.durationMinutes)}`,
         time: arrival,
         duration: `Drive ${formatDuration(leg.durationSeconds)}`
       });
@@ -547,15 +614,33 @@
       const duration = document.createElement("label");
       duration.className = "stop-duration";
       duration.textContent = "Duration";
+      const durationControls = document.createElement("span");
+      durationControls.className = "duration-controls";
       const durationInput = document.createElement("input");
       durationInput.type = "number";
       durationInput.min = "0";
-      durationInput.max = "10080";
-      durationInput.step = "1";
-      durationInput.value = String(stop.durationMinutes);
-      durationInput.setAttribute("aria-label", `Stop ${index + 1} duration in minutes`);
-      durationInput.dataset.stopField = "durationMinutes";
-      duration.append(durationInput, document.createTextNode("min"));
+      stop.durationUnit = stop.durationUnit === "hours" || stop.durationUnit === "minutes"
+        ? stop.durationUnit
+        : Number(stop.durationMinutes) >= 60 ? "hours" : "minutes";
+      durationInput.max = stop.durationUnit === "hours" ? "168" : "10080";
+      durationInput.step = stop.durationUnit === "hours" ? "0.25" : "1";
+      durationInput.value = String(stop.durationUnit === "hours"
+        ? Number(stop.durationMinutes) / 60
+        : stop.durationMinutes);
+      durationInput.setAttribute("aria-label", `Stop ${index + 1} duration`);
+      durationInput.dataset.stopField = "durationValue";
+      const durationUnit = document.createElement("select");
+      durationUnit.setAttribute("aria-label", `Stop ${index + 1} duration unit`);
+      durationUnit.dataset.stopField = "durationUnit";
+      [["minutes", "minutes"], ["hours", "hours"]].forEach(([value, label]) => {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = label;
+        option.selected = stop.durationUnit === value;
+        durationUnit.append(option);
+      });
+      durationControls.append(durationInput, durationUnit);
+      duration.append(durationControls);
 
       const actions = document.createElement("div");
       actions.className = "stop-actions";
@@ -697,6 +782,9 @@
     ["#tank-capacity", "#current-fuel", "#fuel-reserve"].forEach((selector) => {
       $(selector).max = state.units === "metric" ? "757" : "200";
     });
+    Array.from($("#place-radius").options).forEach((option) => {
+      option.textContent = `Within ${formatDistance(Number(option.value))}`;
+    });
   }
 
   function renderAll() {
@@ -705,6 +793,7 @@
     renderPacking();
     renderSavedTrips();
     renderAlternativeRoutes();
+    renderPlacesList();
     updateAllComputed();
   }
 
@@ -770,8 +859,12 @@
           }
         } else if (field === "type") {
           stop.type = input.value;
-        } else if (field === "durationMinutes") {
-          stop.durationMinutes = Math.max(0, valueNumber(input, stop.durationMinutes));
+        } else if (field === "durationUnit") {
+          stop.durationUnit = input.value === "hours" ? "hours" : "minutes";
+        } else if (field === "durationValue") {
+          if (input.value.trim() !== "" && Number.isFinite(Number(input.value)) && Number(input.value) >= 0) {
+            stop.durationMinutes = Number(input.value) * (stop.durationUnit === "hours" ? 60 : 1);
+          }
         } else if (field === "fuelAdded") {
           const value = Math.max(0, valueNumber(input, displayFuel(stop.fuelAddedGallons || 0)));
           stop.fuelAddedGallons = state.units === "metric" ? value / LITERS_PER_GALLON : value;
@@ -783,12 +876,12 @@
   }
 
   function invalidateRoute() {
-    if (state.route.status === "live" || state.route.status === "cached") state.route.status = "stale";
-    else if (state.route.status === "demo") state.route.status = "estimated";
+    state.route.status = "stale";
     state.route.provider = "Route changed — recalculate";
     state.route.geometry = [];
     state.route.legs = [];
     routeAlternatives = [];
+    clearNearbyPlaces("Route changed. Recalculate it before searching for places.");
   }
 
   function clearValidation() {
@@ -988,6 +1081,7 @@
       showAlert(`${message} You can enter a manual distance and duration below.`, "error");
       state.route.status = "unavailable";
       state.route.provider = "OSRM / Nominatim";
+      clearNearbyPlaces("Route unavailable. Search again after calculating a route.");
       renderRouteSummary();
       renderMap(true);
     } finally {
@@ -1019,6 +1113,7 @@
   function applyRouteAlternative(index) {
     const route = routeAlternatives[index];
     if (!route) return;
+    clearNearbyPlaces("Route updated. Search again to find places near this route.");
     state.route.distanceMiles = route.distanceMiles;
     state.route.durationSeconds = route.durationSeconds;
     state.route.geometry = route.geometry;
@@ -1059,6 +1154,7 @@
     state.route.legs = [];
     state.route.legs = routeLegs().map((leg) => ({ ...leg }));
     routeAlternatives = [];
+    clearNearbyPlaces("Manual route estimate applied. Search again to find places along this estimated corridor.");
     dirty = true;
     renderAll();
     showAlert("Manual route estimate applied. Distance and time are estimates, not live directions.", "info");
@@ -1087,6 +1183,8 @@
       crossOrigin: true
     }).addTo(map);
     mapLayers = L.layerGroup().addTo(map);
+    placeLayers = L.layerGroup().addTo(map);
+    detourLayers = L.layerGroup().addTo(map);
     map.setView([36.05, -120.55], 6);
     map.on("focus", () => map.scrollWheelZoom.enable());
     map.on("blur", () => map.scrollWheelZoom.disable());
@@ -1100,6 +1198,8 @@
       return;
     }
     mapLayers.clearLayers();
+    placeLayers.clearLayers();
+    detourLayers.clearLayers();
     const points = [state.origin, ...state.stops, state.destination];
     const routeCoords = state.route.geometry && state.route.geometry.length > 1
       ? state.route.geometry
@@ -1119,12 +1219,452 @@
       marker.bindTooltip(tooltip, { direction: "top", offset: [0, -14] });
       marker.addTo(mapLayers);
     });
+    visibleNearbyPlaces().forEach((place) => {
+      const marker = L.marker([place.lat, place.lon], {
+        icon: makePlaceMarkerIcon(place.category)
+      });
+      marker._wayfarerPlaceId = place.id;
+      marker.bindPopup(createPlacePopup(place), { maxWidth: 250 });
+      marker.on("click", () => {
+        inspectNearbyPlace(place, marker);
+      });
+      marker.addTo(placeLayers);
+    });
+    if (selectedDetour?.geometry?.length > 1) {
+      L.polyline(selectedDetour.geometry, {
+        color: "#765ca5",
+        weight: 4,
+        opacity: 0.9,
+        lineCap: "round",
+        className: "place-detour-line"
+      }).addTo(detourLayers);
+    }
     const valid = points.filter(hasCoordinates).map((point) => [Number(point.lat), Number(point.lon)]);
     if (valid.length > 1 && (fit || !map._wayfarerFitted)) {
       map.fitBounds(L.latLngBounds(valid), { padding: [35, 35], maxZoom: 9 });
       map._wayfarerFitted = true;
     }
     setTimeout(() => map.invalidateSize(), 0);
+  }
+
+  function makePlaceMarkerIcon(category) {
+    const config = PLACE_CATEGORIES[category];
+    return L.divIcon({
+      className: "",
+      html: `<div class="map-place-pin ${escapeHTML(category)}"><span>${escapeHTML(config ? config.marker : "•")}</span></div>`,
+      iconSize: [26, 28],
+      iconAnchor: [13, 26],
+      popupAnchor: [0, -24]
+    });
+  }
+
+  function getRoutePolyline() {
+    if (state.route.status === "stale" || state.route.status === "unavailable") {
+      throw new Error("Recalculate the route before searching for places.");
+    }
+    if (Array.isArray(state.route.geometry) && state.route.geometry.length > 1) {
+      const geometry = state.route.geometry.filter((point) => Array.isArray(point) &&
+        Number.isFinite(point[0]) && Number.isFinite(point[1]));
+      if (geometry.length > 1) return geometry;
+    }
+    const points = [state.origin, ...state.stops, state.destination];
+    if (!points.every(hasCoordinates)) {
+      throw new Error("Calculate a route with valid locations before searching for nearby places.");
+    }
+    return points.map((point) => [Number(point.lat), Number(point.lon)]);
+  }
+
+  function sampleRoutePolyline(routePoints, spacingMiles) {
+    const totalMiles = routePoints.slice(1).reduce((sum, point, index) => {
+      return sum + haversineMiles(
+        { lat: routePoints[index][0], lon: routePoints[index][1] },
+        { lat: point[0], lon: point[1] }
+      );
+    }, 0);
+    const spacing = Math.max(spacingMiles, totalMiles / 120, 0.25);
+    const sampled = [routePoints[0]];
+    let distanceAlong = 0;
+    let nextSample = spacing;
+    for (let index = 1; index < routePoints.length; index += 1) {
+      const start = routePoints[index - 1];
+      const end = routePoints[index];
+      const segmentMiles = haversineMiles(
+        { lat: start[0], lon: start[1] },
+        { lat: end[0], lon: end[1] }
+      );
+      while (segmentMiles > 0 && nextSample <= distanceAlong + segmentMiles) {
+        const ratio = (nextSample - distanceAlong) / segmentMiles;
+        sampled.push([
+          start[0] + (end[0] - start[0]) * ratio,
+          start[1] + (end[1] - start[1]) * ratio
+        ]);
+        nextSample += spacing;
+      }
+      distanceAlong += segmentMiles;
+    }
+    const last = routePoints[routePoints.length - 1];
+    if (sampled[sampled.length - 1] !== last) sampled.push(last);
+    return sampled;
+  }
+
+  function buildOverpassQuery(routeSamples, radiusMeters, category) {
+    const filters = PLACE_CATEGORIES[category].filters;
+    const coordinates = routeSamples.map(([lat, lon]) => `,${lat.toFixed(5)},${lon.toFixed(5)}`).join("");
+    const clauses = filters.map((filter) => `  nwr(around:${radiusMeters}${coordinates})${filter};`);
+    return `[out:json][timeout:25];\n(\n${clauses.join("\n")}\n);\nout center tags;`;
+  }
+
+  function nearestRoutePoint(location, routePoints) {
+    let nearest = null;
+    let nearestMiles = Infinity;
+    const latScale = 69.1;
+    const lonScale = latScale * Math.cos(location.lat * Math.PI / 180);
+    for (let index = 1; index < routePoints.length; index += 1) {
+      const start = routePoints[index - 1];
+      const end = routePoints[index];
+      const startX = (start[1] - location.lon) * lonScale;
+      const startY = (start[0] - location.lat) * latScale;
+      const endX = (end[1] - location.lon) * lonScale;
+      const endY = (end[0] - location.lat) * latScale;
+      const dx = endX - startX;
+      const dy = endY - startY;
+      const lengthSquared = dx * dx + dy * dy;
+      const ratio = lengthSquared ? Math.max(0, Math.min(1, -(startX * dx + startY * dy) / lengthSquared)) : 0;
+      const candidate = {
+        lat: start[0] + (end[0] - start[0]) * ratio,
+        lon: start[1] + (end[1] - start[1]) * ratio
+      };
+      const miles = haversineMiles(location, candidate);
+      if (miles < nearestMiles) {
+        nearest = candidate;
+        nearestMiles = miles;
+      }
+    }
+    return nearest ? { point: nearest, distanceMiles: nearestMiles } : null;
+  }
+
+  function parseNearbyPlaces(elements, category, routePoints, radiusMiles) {
+    const places = new Map();
+    elements.forEach((element) => {
+      const tags = element.tags || {};
+      const lat = Number(element.lat ?? element.center?.lat);
+      const lon = Number(element.lon ?? element.center?.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+      const nearest = nearestRoutePoint({ lat, lon }, routePoints);
+      if (!nearest || nearest.distanceMiles > radiusMiles + 0.2) return;
+      const name = tags.name || tags.brand || tags.operator || `${PLACE_CATEGORIES[category].label} (unnamed)`;
+      const addressParts = [
+        [tags["addr:housenumber"], tags["addr:street"]].filter(Boolean).join(" "),
+        tags["addr:city"],
+        tags["addr:state"]
+      ].filter(Boolean);
+      const id = `${element.type}/${element.id}`;
+      if (!places.has(id)) {
+        places.set(id, {
+          id,
+          name,
+          category,
+          lat,
+          lon,
+          address: addressParts.join(", "),
+          brand: tags.brand || "",
+          operator: tags.operator || "",
+          routeAnchor: nearest.point,
+          offRouteMiles: nearest.distanceMiles
+        });
+      }
+    });
+    return Array.from(places.values()).sort((a, b) => a.offRouteMiles - b.offRouteMiles);
+  }
+
+  async function searchNearbyPlaces() {
+    const button = $("#find-places");
+    const category = selectedPlaceCategory;
+    const radiusMiles = Number($("#place-radius").value);
+    const token = ++placeSearchToken;
+    setLoading(button, true, "Searching…");
+    placeSearchStatus = `Searching for ${PLACE_CATEGORIES[category].label.toLowerCase()} within ${formatDistance(radiusMiles)} of the route.`;
+    renderPlacesList();
+    try {
+      const routePoints = getRoutePolyline();
+      const samples = sampleRoutePolyline(routePoints, radiusMiles);
+      const queryText = buildOverpassQuery(samples, Math.round(radiusMiles * 1609.344), category);
+      const response = await fetch("https://overpass.kumi.systems/api/interpreter", {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"
+        },
+        body: new URLSearchParams({ data: queryText }),
+        signal: AbortSignal.timeout(35000)
+      });
+      if (!response.ok) throw new Error(`OpenStreetMap search returned ${response.status}.`);
+      if (!(response.headers.get("content-type") || "").toLowerCase().includes("json")) {
+        throw new Error("OpenStreetMap search returned an error response instead of place data. Try again later.");
+      }
+      const result = await response.json();
+      if (!Array.isArray(result.elements) || result.remark) {
+        throw new Error("The place search returned an incomplete response.");
+      }
+      if (token !== placeSearchToken) return;
+      const allPlaces = parseNearbyPlaces(result.elements, category, samples, radiusMiles);
+      nearbyPlaces = allPlaces.slice(0, MAX_NEARBY_PLACES);
+      placeResultsCategory = category;
+      placeResultsRadius = radiusMiles;
+      placeSearchStatus = nearbyPlaces.length
+        ? allPlaces.length > MAX_NEARBY_PLACES
+          ? `Showing the ${MAX_NEARBY_PLACES} closest results from ${allPlaces.length} places found. Select a map pin or estimate a detour from the list.`
+          : `Found ${nearbyPlaces.length} ${nearbyPlaces.length === 1 ? "place" : "places"}. Select a map pin or estimate a detour from the list.`
+        : "No places were found in this route corridor. Try a wider search corridor or another category.";
+      if (!window.L) placeSearchStatus += " Map pins are unavailable because the map library did not load.";
+      if (state.route.status !== "live" || !state.route.geometry?.length) {
+        placeSearchStatus += " The search follows a straight-line estimate between trip locations, not live road geometry.";
+      }
+      renderPlacesList();
+      renderMap(false);
+    } catch (error) {
+      if (token !== placeSearchToken) return;
+      placeSearchStatus = `Could not search for places: ${error.message}`;
+      if (placeResultsCategory) {
+        placeSearchStatus += ` Previous ${PLACE_CATEGORIES[placeResultsCategory].label.toLowerCase()} results remain shown.`;
+      }
+      renderPlacesList();
+    } finally {
+      setLoading(button, false);
+    }
+  }
+
+  function visibleNearbyPlaces() {
+    const query = $("#place-query").value.trim().toLocaleLowerCase();
+    return nearbyPlaces.filter((place) => !query ||
+      `${place.name} ${place.brand} ${place.operator}`.toLocaleLowerCase().includes(query));
+  }
+
+  function renderPlacesList() {
+    const status = $("#place-status");
+    if (!status) return;
+    status.textContent = placeSearchStatus;
+    status.classList.toggle("error", placeSearchStatus.startsWith("Could not"));
+    const resultLabel = $("#place-results-label");
+    const results = $("#place-results");
+    results.replaceChildren();
+    if (!placeResultsCategory) {
+      resultLabel.textContent = "";
+      return;
+    }
+    resultLabel.textContent = `${PLACE_CATEGORIES[placeResultsCategory].label} · within ${formatDistance(placeResultsRadius)} of the route`;
+    const visible = visibleNearbyPlaces();
+    if (!visible.length) {
+      const empty = document.createElement("p");
+      empty.className = "place-result-detail";
+      empty.textContent = nearbyPlaces.length
+        ? "No loaded places match that name or brand."
+        : "No matching places are available.";
+      results.append(empty);
+      return;
+    }
+    visible.slice(0, MAX_NEARBY_PLACES).forEach((place) => {
+      const row = document.createElement("article");
+      row.className = "place-result";
+      const copy = document.createElement("div");
+      const name = document.createElement("div");
+      name.className = "place-result-name";
+      name.textContent = place.name;
+      const detail = document.createElement("div");
+      detail.className = "place-result-detail";
+      detail.textContent = [place.brand && place.brand !== place.name ? place.brand : "", place.address,
+        `${formatDistance(place.offRouteMiles)} from route`].filter(Boolean).join(" · ");
+      copy.append(name, detail);
+      if (place.detour) {
+        const detour = document.createElement("div");
+        detour.className = "place-result-detour";
+        detour.textContent = `Round trip detour: ${formatDuration(place.detour.durationSeconds)} · ${formatDistance(place.detour.distanceMiles)} extra`;
+        copy.append(detour);
+      } else if (place.detourStatus === "loading") {
+        const detour = document.createElement("div");
+        detour.className = "place-result-detour";
+        detour.textContent = "Estimating round-trip detour…";
+        copy.append(detour);
+      } else if (place.detourError) {
+        const detour = document.createElement("div");
+        detour.className = "place-result-detour";
+        detour.textContent = `Detour unavailable: ${place.detourError}`;
+        copy.append(detour);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "place-result-actions";
+      const estimate = document.createElement("button");
+      estimate.type = "button";
+      estimate.textContent = place.detour ? "Show on map" : "Estimate detour";
+      estimate.addEventListener("click", () => focusNearbyPlace(place));
+      actions.append(estimate);
+      if (place.detour || place.detourError) {
+        const add = document.createElement("button");
+        add.type = "button";
+        add.className = "add-place-stop";
+        add.textContent = place.detour ? "Add stop" : "Add without estimate";
+        add.addEventListener("click", () => prepareStopFromPlace(place));
+        actions.append(add);
+      }
+      row.append(copy, actions);
+      results.append(row);
+    });
+  }
+
+  function createPlacePopup(place) {
+    const popup = document.createElement("div");
+    popup.className = "place-popup";
+    const title = document.createElement("strong");
+    title.textContent = place.name;
+    const detail = document.createElement("span");
+    detail.className = "place-popup-detail";
+    detail.textContent = [PLACE_CATEGORIES[place.category].label, place.address].filter(Boolean).join(" · ");
+    const status = document.createElement("span");
+    status.className = "place-popup-status";
+    status.setAttribute("role", "status");
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "add-place-stop";
+    add.textContent = "Add stop";
+    add.hidden = true;
+    add.addEventListener("click", () => prepareStopFromPlace(place));
+    popup.append(title, detail, status, add);
+    updatePlacePopup(popup, place);
+    return popup;
+  }
+
+  function updatePlacePopup(popup, place) {
+    if (!popup || !popup.querySelector) return;
+    const status = popup.querySelector(".place-popup-status");
+    const add = popup.querySelector(".add-place-stop");
+    if (place.detour) {
+      status.textContent = `Round trip detour: ${formatDuration(place.detour.durationSeconds)} · ${formatDistance(place.detour.distanceMiles)} extra. OSRM estimate.`;
+      add.hidden = false;
+    } else if (place.detourStatus === "loading") {
+      status.textContent = "Estimating round-trip detour…";
+      add.hidden = true;
+    } else if (place.detourError) {
+      status.textContent = `Detour estimate unavailable: ${place.detourError}`;
+      add.textContent = "Add stop without estimate";
+      add.hidden = false;
+    } else {
+      status.textContent = "Select the pin to estimate the round-trip detour.";
+      add.hidden = true;
+    }
+  }
+
+  function focusNearbyPlace(place) {
+    if (map && placeLayers) {
+      map.setView([place.lat, place.lon], Math.max(map.getZoom(), 11));
+      const marker = placeLayers.getLayers().find((layer) => layer._wayfarerPlaceId === place.id);
+      if (marker) {
+        marker.openPopup();
+        inspectNearbyPlace(place, marker);
+        return;
+      }
+    }
+    inspectNearbyPlace(place, null);
+  }
+
+  async function inspectNearbyPlace(place, marker) {
+    selectedPlaceId = place.id;
+    selectedDetour = place.detour || null;
+    if (detourLayers) {
+      detourLayers.clearLayers();
+      if (selectedDetour?.geometry?.length > 1) {
+        L.polyline(selectedDetour.geometry, {
+          color: "#765ca5", weight: 4, opacity: 0.9, lineCap: "round", className: "place-detour-line"
+        }).addTo(detourLayers);
+      }
+    }
+    if (place.detour || place.detourPromise) {
+      updatePlacePopup(marker?.getPopup()?.getContent(), place);
+      renderPlacesList();
+      return;
+    }
+
+    place.detourStatus = "loading";
+    place.detourError = "";
+    updatePlacePopup(marker?.getPopup()?.getContent(), place);
+    renderPlacesList();
+    place.detourPromise = (async () => {
+      const routePoints = getRoutePolyline();
+      const nearest = nearestRoutePoint(place, routePoints);
+      if (!nearest) throw new Error("A point on the route could not be found.");
+      const anchor = nearest.point;
+      const coordinates = `${anchor.lon},${anchor.lat};${place.lon},${place.lat};${anchor.lon},${anchor.lat}`;
+      const url = `https://router.project-osrm.org/route/v1/driving/${coordinates}?overview=full&geometries=geojson&alternatives=false&steps=false`;
+      const response = await fetch(url, {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(20000)
+      });
+      if (!response.ok) throw new Error(`Routing service returned ${response.status}.`);
+      if (!(response.headers.get("content-type") || "").toLowerCase().includes("json")) {
+        throw new Error("Routing service returned an error response instead of a detour.");
+      }
+      const result = await response.json();
+      if (result.code !== "Ok" || !result.routes?.length) {
+        throw new Error("The routing service could not find a round-trip detour.");
+      }
+      if (!nearbyPlaces.includes(place)) return;
+      const route = result.routes[0];
+      place.detour = {
+        durationSeconds: route.duration,
+        distanceMiles: route.distance * MILES_PER_KILOMETER / 1000,
+        geometry: (route.geometry?.coordinates || []).map(([lon, lat]) => [lat, lon])
+      };
+      place.routeAnchor = anchor;
+      place.detourStatus = "ready";
+      place.detourError = "";
+      if (selectedPlaceId === place.id) {
+        selectedDetour = place.detour;
+        if (detourLayers && place.detour.geometry.length > 1) {
+          L.polyline(place.detour.geometry, {
+            color: "#765ca5", weight: 4, opacity: 0.9, lineCap: "round", className: "place-detour-line"
+          }).addTo(detourLayers);
+        }
+      }
+    })().catch((error) => {
+      if (nearbyPlaces.includes(place)) {
+        place.detourStatus = "unavailable";
+        place.detourError = error.message || "Routing service unavailable.";
+      }
+    }).finally(() => {
+      place.detourPromise = null;
+      updatePlacePopup(marker?.getPopup()?.getContent(), place);
+      renderPlacesList();
+    });
+    await place.detourPromise;
+  }
+
+  function prepareStopFromPlace(place) {
+    const config = PLACE_CATEGORIES[place.category];
+    pendingStopPlace = place;
+    $("#new-stop-name").value = place.name;
+    $("#new-stop-type").value = config.stopType;
+    $("#new-stop-duration-unit").value = config.durationUnit;
+    $("#new-stop-duration-unit").dataset.currentUnit = config.durationUnit;
+    $("#new-stop-duration").value = String(config.durationUnit === "hours"
+      ? config.durationMinutes / 60
+      : config.durationMinutes);
+    $("#new-stop-duration").max = config.durationUnit === "hours" ? "168" : "10080";
+    $("#new-stop-duration").step = config.durationUnit === "hours" ? "0.25" : "1";
+    $("#add-stop-form").hidden = false;
+    $("#new-stop-duration").focus();
+    $("#stops-title").scrollIntoView({ behavior: "smooth", block: "start" });
+    showAlert("Place selected. Adjust the stop duration if needed, then add it to your itinerary.", "info");
+  }
+
+  function clearNearbyPlaces(message) {
+    placeSearchToken += 1;
+    nearbyPlaces = [];
+    placeResultsCategory = null;
+    placeResultsRadius = null;
+    selectedPlaceId = null;
+    selectedDetour = null;
+    placeSearchStatus = message || "Search near your planned route to see nearby options and map pins.";
+    renderPlacesList();
   }
 
   function renderSchematicMap() {
@@ -1166,16 +1706,17 @@
     showAlert("Stop order changed. Recalculate the route to refresh directions.", "info");
   }
 
-  function addStop(name, type, duration) {
+  function addStop(name, type, duration, location, durationUnit) {
     state.stops.push({
       id: makeId(),
       name,
-      address: name,
-      lat: null,
-      lon: null,
-      geocodeStatus: "unavailable",
+      address: location?.address || name,
+      lat: hasCoordinates(location) ? Number(location.lat) : null,
+      lon: hasCoordinates(location) ? Number(location.lon) : null,
+      geocodeStatus: hasCoordinates(location) ? "live" : "unavailable",
       type,
       durationMinutes: duration,
+      durationUnit: durationUnit === "hours" ? "hours" : "minutes",
       isWaypoint: true,
       isOvernight: type === "overnight",
       fuelAddedGallons: 0,
@@ -1188,6 +1729,12 @@
     updateAllComputed();
     $("#add-stop-form").hidden = true;
     $("#new-stop-name").value = "";
+    $("#new-stop-duration").value = "15";
+    $("#new-stop-duration-unit").value = "minutes";
+    $("#new-stop-duration-unit").dataset.currentUnit = "minutes";
+    $("#new-stop-duration").max = "10080";
+    $("#new-stop-duration").step = "1";
+    pendingStopPlace = null;
     showAlert("Stop added. Recalculate the route to include it in directions.", "info");
   }
 
@@ -1247,6 +1794,7 @@
     state = structuredClone(trip);
     dirty = false;
     routeAlternatives = [];
+    clearNearbyPlaces("Trip changed. Search near this trip's route to see nearby options.");
     clearAlert();
     renderAll();
     showAlert(`Opened “${state.name || "Untitled trip"}”.`, "info");
@@ -1265,6 +1813,7 @@
       state = createDemoTrip();
       dirty = false;
       routeAlternatives = [];
+      clearNearbyPlaces();
       clearAlert();
       renderAll();
       showAlert("Saved trip deleted. The sample preview is open.", "info");
@@ -1305,6 +1854,7 @@
       state.id = makeId();
       dirty = true;
       routeAlternatives = [];
+      clearNearbyPlaces("Trip imported. Search near this route to see nearby options.");
       renderAll();
       showAlert("Trip imported. Save it to keep it in this browser.", "info");
     } catch (error) {
@@ -1322,6 +1872,7 @@
       state = createDemoTrip();
       dirty = false;
       routeAlternatives = [];
+      clearNearbyPlaces();
       renderAll();
       showAlert("All saved trip data was cleared from this browser.", "info");
     } catch (error) {
@@ -1369,9 +1920,9 @@
     document.addEventListener("change", (event) => {
       if (event.target.matches("[data-stop-field]")) {
         updateStateFromInput(event.target);
-        if (event.target.dataset.stopField === "type") {
+        if (event.target.dataset.stopField === "type" || event.target.dataset.stopField === "durationUnit") {
           renderStops();
-          renderMap(false);
+          if (event.target.dataset.stopField === "type") renderMap(false);
         }
       }
     });
@@ -1390,21 +1941,48 @@
       showAlert("Starting point and destination swapped. Recalculate to refresh route directions.", "info");
     });
     $("#add-stop").addEventListener("click", () => {
+      pendingStopPlace = null;
       $("#add-stop-form").hidden = false;
+      $("#new-stop-name").value = "";
+      $("#new-stop-duration").value = "15";
+      $("#new-stop-duration-unit").value = "minutes";
+      $("#new-stop-duration-unit").dataset.currentUnit = "minutes";
+      $("#new-stop-duration").max = "10080";
+      $("#new-stop-duration").step = "1";
       $("#new-stop-name").focus();
     });
     $("#cancel-add-stop").addEventListener("click", () => {
       $("#add-stop-form").hidden = true;
+      pendingStopPlace = null;
+    });
+    $("#new-stop-name").addEventListener("input", () => {
+      if (pendingStopPlace && $("#new-stop-name").value.trim() !== pendingStopPlace.name) pendingStopPlace = null;
+    });
+    $("#new-stop-duration-unit").addEventListener("change", (event) => {
+      const input = $("#new-stop-duration");
+      const previousUnit = event.target.dataset.currentUnit === "hours" ? "hours" : "minutes";
+      const nextUnit = event.target.value === "hours" ? "hours" : "minutes";
+      const amount = Number(input.value);
+      if (Number.isFinite(amount) && amount >= 0) {
+        const minutes = amount * (previousUnit === "hours" ? 60 : 1);
+        input.value = String(minutes / (nextUnit === "hours" ? 60 : 1));
+      }
+      event.target.dataset.currentUnit = nextUnit;
+      input.max = nextUnit === "hours" ? "168" : "10080";
+      input.step = nextUnit === "hours" ? "0.25" : "1";
     });
     $("#add-stop-form").addEventListener("submit", (event) => {
       event.preventDefault();
       const name = $("#new-stop-name").value.trim();
-      const duration = Number($("#new-stop-duration").value);
+      const durationAmount = Number($("#new-stop-duration").value);
+      const durationUnit = $("#new-stop-duration-unit").value;
+      const duration = durationAmount * (durationUnit === "hours" ? 60 : 1);
       if (!name || !Number.isFinite(duration) || duration < 0 || duration > 10080) {
-        showAlert("Enter a stop location and duration from 0 to 10,080 minutes.", "error");
+        showAlert("Enter a stop location and duration from 0 to 10,080 minutes (0 to 168 hours).", "error");
         return;
       }
-      addStop(name, $("#new-stop-type").value, duration);
+      const place = pendingStopPlace && pendingStopPlace.name === name ? pendingStopPlace : null;
+      addStop(name, $("#new-stop-type").value, duration, place, durationUnit);
     });
     $("#stop-list").addEventListener("click", (event) => {
       const button = event.target.closest("[data-stop-action]");
@@ -1483,6 +2061,19 @@
       $("#confirm-location").disabled = false;
     });
     $("#unit-system").addEventListener("change", (event) => updateUnits(event.target.value));
+    $("#place-categories").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-place-category]");
+      if (!button) return;
+      selectedPlaceCategory = button.dataset.placeCategory;
+      $$("[data-place-category]").forEach((item) => {
+        item.setAttribute("aria-pressed", String(item === button));
+      });
+    });
+    $("#place-query").addEventListener("input", () => {
+      renderPlacesList();
+      renderMap(false);
+    });
+    $("#find-places").addEventListener("click", searchNearbyPlaces);
     document.addEventListener("change", (event) => {
       if (event.target.matches("[data-packing-id]")) handleInput(event);
     });

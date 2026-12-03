@@ -34,6 +34,7 @@ The MVP includes:
 8. Packing checklist.
 9. Browser-based save, reopen, delete, print, and JSON export.
 10. Responsive and keyboard-accessible interfaces.
+11. Route-side place search with map pins and selectable round-trip detour estimates.
 
 The MVP must provide manual fallback behavior when route or geocoding data is unavailable.
 
@@ -44,7 +45,7 @@ The following features are not required for the first complete release:
 - Live or aggregated gas prices.
 - Traffic, construction, closure, and hazard integrations.
 - Weather forecasts and warnings.
-- Restaurant, attraction, and scenic-location discovery.
+- Curated or ranked hotel, restaurant, and attraction recommendations.
 - Saved vehicle profiles and trip templates.
 - Trip sharing or accounts.
 - Trip progress tracking.
@@ -124,7 +125,7 @@ Each stop contains:
 - Street address or descriptive location.
 - Latitude and longitude when geocoded.
 - Stop type: rest, meal, fuel, overnight, sightseeing, attraction, or custom.
-- Stop duration in minutes.
+- Stop duration in minutes internally; the UI accepts either minutes or hours.
 - Route waypoint status.
 - Optional overnight status.
 - Optional lodging cost.
@@ -144,6 +145,12 @@ Stops may be:
 - Marked as overnight.
 
 Reordering or editing a route-altering stop invalidates and recalculates route legs and the timeline.
+
+#### Nearby Place Discovery
+
+The user may search the route corridor for gas stations, fast-food places, restaurants/cafes, hotels, rest areas, or attractions. The user can set a search radius, choose one category at a time, and filter loaded results by place name, brand, or operator. Search results are shown in a list and as selectable map pins when the interactive map is available. Search results are transient and are not saved as part of the trip until the user adds one as a stop.
+
+Selecting a place requests a round-trip driving estimate from the nearest point on the planned route to the place and back to that route point. Show extra time and distance only when the routing provider returns a valid route. The user must explicitly add a selected place to the itinerary; adding it uses its returned coordinates and a suggested stop type/duration that the user can edit. Nearby-place results are approximate, depend on OpenStreetMap coverage, and do not represent curated recommendations or verified business availability.
 
 ### 5.4 Break Preference
 
@@ -367,6 +374,18 @@ Display all totals with two decimal places and round currency totals only at pre
 
 Fuel cost must be recalculated when route distance or fuel price changes. If a fuel price is unavailable, fuel cost must display "not estimated," not zero.
 
+### 7.7 Nearby Place Detour
+
+For a selected place, the routing provider estimates:
+
+```text
+Round-trip detour = nearest route point -> selected place -> same route point
+Additional detour time = provider duration for that round trip
+Additional detour distance = provider distance for that round trip
+```
+
+The values are estimates for the out-and-back detour only; they do not include the planned route travel time or the user's time at the stop. Do not display fabricated values when a route cannot be returned. Adding the place to the itinerary is an explicit user action and requires recalculating the main route.
+
 ## 8. Data Status and External Services
 
 Each external-data field must include a status:
@@ -400,6 +419,9 @@ If a provider times out or is unavailable:
 - Allow retry.
 - Offer manual entry for distance and duration.
 - Mark arrival and fuel calculations that depend on unavailable data as estimated or unavailable.
+- Preserve prior place results where possible and show a clear retry/error state. Never show a detour time or distance unless a routing response supplies it.
+
+Nearby place search uses the public OpenStreetMap Overpass API and detour estimates use the public OSRM demo service. Place queries send sampled route coordinates, the chosen category, and search radius to Overpass; detour requests send route and place coordinates to OSRM. Search results may be incomplete, unverified, or rate-limited. The app must disclose these limitations and must not imply that a business is open, available, or recommended.
 
 ## 9. Outputs
 
@@ -411,6 +433,8 @@ If a provider times out or is unavailable:
 - Estimated arrival time.
 - Alternative routes only when provider data is available.
 - Route preference and provider status.
+- Nearby-place category and radius search, optional name/brand filtering, map pins, and round-trip detour estimates.
+- An explicit action to add a selected place as an editable stop.
 
 ### 9.2 Timeline
 
@@ -482,6 +506,7 @@ The continue action is disabled until origin and destination are valid.
 - Reorder or remove stops.
 - Select or add stops.
 - Retry or replace the route if provider data is unavailable.
+- Search for nearby places by category and radius, filter by name/brand, inspect map pins and detours, and explicitly add a place as a stop.
 
 ### Screen 3: Vehicle and Fuel
 
@@ -516,7 +541,7 @@ The continue action is disabled until origin and destination are valid.
 - Print itinerary.
 - Export JSON.
 
-Weather, road-awareness, attractions, and weather/traffic map sections must not appear in MVP navigation unless their scope is accepted and implemented.
+Weather and road-awareness or traffic sections must not appear in MVP navigation unless their scope is accepted and implemented. Basic OpenStreetMap attraction discovery is included only as a route-side place category; it is not a curated recommendation or booking feature.
 
 ## 11. Persistence and Sharing
 
@@ -585,6 +610,9 @@ Tests must run at 320 px, 768 px, 1024 px, and 1440 px viewport widths, in the l
 | What to test | What should happen | How we know it worked |
 |---|---|---|
 | Enter a valid origin and destination | A route is calculated and the distance, duration, and map route are shown with provider and retrieval status | The displayed route matches a fixed provider fixture and clearly identifies provider-derived data |
+| Search a calculated route for each place category and radius | Matching OpenStreetMap results appear in a list and on the map | Fixture results match category/radius; each pin opens the correct named place |
+| Filter route-side results by a business name or brand | Only matching loaded results remain visible | Search for a known fixture brand and verify unrelated places are hidden |
+| Search while route coordinates are missing or stale | Search is blocked with an instruction to calculate the route | No Overpass request is sent and the user’s trip data remains unchanged |
 | Enter blank or whitespace-only origin/destination | Continue is blocked and each missing field has an inline error | Attempt continue; no route request is made and accessible errors are visible |
 | Enter an unrecognized location | The app reports no match and offers manual entry or retry | No route is invented and an understandable no-result message remains visible |
 | Geocoding returns two or more matches | The user must select a match; the app does not silently choose | Candidate list appears; selecting each candidate uses its coordinates |
@@ -619,7 +647,7 @@ Tests must run at 320 px, 768 px, 1024 px, and 1440 px viewport widths, in the l
 |---|---|---|
 | Route with no stops | Departure equals first arrival; stop time is zero; final arrival equals departure plus route duration | Fixed-duration fixture produces exact timestamps within one minute |
 | Add, edit, reorder, or remove multiple stops | Every arrival/departure and total updates | Timeline equals the formula in Section 7.5 |
-| Stop duration of 1, 1,440, and 10,080 minutes | Totals and dates update correctly | No overflow or date-wrap bug; no negative durations |
+| Enter equivalent stop durations in minutes and hours, including 1, 24, and 168 hours | The UI converts the choice to the same stored minute duration and totals/dates update correctly | Compare equivalent minute/hour fixtures; verify 0–10,080 minutes is enforced |
 | Maximum interval exactly met | No exceed warning appears | Boundary fixture passes in both UI and unit tests |
 | Maximum interval exceeded | Continuous-driving interval and break recommendation are identified | Warning identifies the exact route interval |
 | Rest, meal, fuel, custom, and overnight stop durations | Eligible stops reset continuous driving; zero-duration stops do not | Fixture shows the next interval starting at the intended stop departure |
@@ -697,10 +725,26 @@ Pass evidence is a unit-test assertion or manual calculation showing every resul
 - Invalid required fields must block saving/calculation and show an inline explanation.
 - Route, stop, and budget changes must trigger recalculation without a full page reload.
 - Provider failures must not clear route, stop, vehicle, budget, packing, or saved trip data.
+- Place detour time and distance must match provider results or be clearly unavailable; no fabricated detour may be shown.
 - Unsupported or corrupt saved trips must not crash the application.
 - Printed/exported itinerary values must match the plan at export time and retain estimate/unavailable status.
 - No horizontal overflow may occur at the four supported widths.
 - Every MVP workflow must be completable using only a keyboard.
+
+### 14.10 Nearby Place and Detour Tests
+
+| What to test | What should happen | How we know it worked |
+|---|---|---|
+| Search each supported category along a live route | Nearby fuel, fast food, restaurants/cafes, hotels, rest areas, or attractions appear as category-matching results and map pins | Use a fixed Overpass response fixture; inspect category, location, and pin for every result |
+| Search by a specific chain, hotel, or business name | Results are filtered by name, brand, or operator without losing the underlying route | Fixture includes matching and nonmatching names; only matching results remain |
+| Click a place pin or its accessible result action | The app requests a route from the nearest point on the planned route, to the place, and back to the same route point | Fixed OSRM fixture yields the exact round-trip distance and duration; detour geometry is highlighted |
+| Add a place after estimating its detour | The add-stop form uses its name, coordinates, suggested type, and editable duration; the main route is marked stale until recalculated | Recalculate and verify the stop is included at the correct coordinates and duration |
+| Select a place whose routing request fails or has no route | No time or distance is invented; the error is visible and the user may still add it without an estimate | Simulate timeout, HTTP error, malformed JSON, and `NoRoute`; no estimate appears |
+| Overpass returns no results, rate-limits, times out, or returns malformed data | A clear status appears, existing trip fields remain, and retry is available | Simulate empty results, HTTP 429/5xx, timeout, and malformed payload; verify no crash or data loss |
+| Search a route with missing coordinates, a stale route, or a very long geometry | Search is blocked when locations are invalid/stale and remains responsive for valid long routes | Verify no request for invalid routes; assert the route is sampled and the browser remains responsive |
+| Return a place name containing HTML/script-like text | The name is displayed as text and never executes | Inject `<img onerror=...>` in the fixture; no script runs and the map/list remain usable |
+| Switch units after loading nearby places | Distances and search-radius labels use the selected unit without changing stored route coordinates | Compare miles/km display conversions and check the same places remain selected |
+| Use the place search and detour workflow with only a keyboard | Category, radius, brand filter, result actions, and add-stop form are reachable and operable | Complete a full fixture-backed workflow with Tab, Enter, and Escape |
 
 ## 15. Team Workflow
 
