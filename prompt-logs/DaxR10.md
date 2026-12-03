@@ -11,3 +11,10 @@
 
 **Summary of response:** Added minute/hour stop durations, categorized nearby-place searches with optional brand filters, map pins, round-trip detour estimates, and place-to-stop integration. Documented provider limits and fixed route invalidation so changed routes must be recalculated before nearby-place searches.
 **Files changed:** `app.js`, `index.html`, `styles.css`, `README.md`, `spec.md`, `prompt-logs/DaxR10.md`
+
+## 2026-12-03 15:02 (local time)
+**Prompt:**
+> are we finished
+
+**Summary of response:** Confirmed the requested feature is implemented, validated, committed, and pushed; noted that live place results still depend on the public Overpass service.
+**Files changed:** `prompt-logs/DaxR10.md`
