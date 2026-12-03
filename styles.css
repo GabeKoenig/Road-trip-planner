@@ -129,6 +129,14 @@ h2 { margin: 0; color: #283a30; font-family: "Playfair Display", Georgia, serif;
 .manual-route summary:hover { color: var(--green); }
 .manual-fields { display: grid; grid-template-columns: 1fr 1fr auto; gap: 9px; align-items: end; margin-top: 10px; }
 .field-hint { margin: 8px 0 0; color: #959b91; font-size: 9px; }
+.vehicle-selector { display: grid; gap: 9px; margin-bottom: 8px; }
+.vehicle-selector .field-label { font-size: 9px; }
+.vehicle-selector select:disabled { color: #969d95; background: #f7f8f5; }
+.vehicle-source-note { margin: 7px 0 11px; line-height: 1.5; }
+.vehicle-data-error { color: #8d3e2f; }
+.field-hint a { color: var(--green); text-decoration: underline; text-underline-offset: 2px; }
+.vehicle-retry { margin-top: 6px; padding: 0; color: #8d3e2f; border: 0; background: none; font-size: 9px; text-decoration: underline; }
+.vehicle-retry[hidden] { display: none; }
 .route-alternatives { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
 .route-alternatives[hidden] { display: none; }
 .route-alternative { padding: 6px 9px; color: #647368; border: 1px solid #e5e9e1; border-radius: 5px; background: #fff; font-size: 9px; }

@@ -268,9 +268,22 @@
                 </div>
                 <span class="vehicle-icon" aria-hidden="true">⌁</span>
               </div>
-              <label class="field-label" for="vehicle-name">Vehicle name
-                <input id="vehicle-name" value="The road trip car" maxlength="60">
-              </label>
+              <div class="vehicle-selector">
+                <label class="field-label" for="vehicle-year">Model year
+                  <select id="vehicle-year" disabled><option value="">Loading model years…</option></select>
+                </label>
+                <label class="field-label" for="vehicle-make">Make
+                  <select id="vehicle-make" disabled><option value="">Select year first</option></select>
+                </label>
+                <label class="field-label" for="vehicle-model">Model
+                  <select id="vehicle-model" disabled><option value="">Select make first</option></select>
+                </label>
+                <label class="field-label" for="vehicle-option">EPA engine / transmission
+                  <select id="vehicle-option" disabled><option value="">Select model first</option></select>
+                </label>
+              </div>
+              <p id="vehicle-data-status" class="field-hint" role="status" aria-live="polite">Sample vehicle values shown. Select an exact model to load its EPA combined fuel economy.</p>
+              <button class="vehicle-retry" id="retry-vehicle-lookup" type="button" hidden>Retry vehicle lookup</button>
               <div class="vehicle-fields">
                 <label class="field-label" id="economy-label" for="fuel-economy">Fuel economy (MPG)
                   <input id="fuel-economy" type="number" min="1" max="100" step="0.1" value="24">
@@ -285,9 +298,11 @@
                   <input id="fuel-reserve" type="number" min="0" max="200" step="0.1" value="1.4">
                 </label>
               </div>
+              <p class="field-hint vehicle-source-note">EPA does not provide tank capacity. Confirm it from the owner’s manual. Trip reserve is a user-set planning buffer, not a factory reserve specification; enter 0 if you do not want a buffer.</p>
               <label class="field-label" id="fuel-price-label" for="fuel-price">Estimated fuel price ($/gal)
                 <input id="fuel-price" type="number" min="0" step="0.01" value="4.25">
               </label>
+              <p class="field-hint">Fuel economy data: <a href="https://www.fueleconomy.gov/feg/ws/index.shtml" target="_blank" rel="noopener noreferrer">FuelEconomy.gov (EPA)</a>.</p>
               <div class="range-card">
                 <div class="range-copy"><span>Range before reserve</span><strong id="usable-range">230 <small>mi</small></strong></div>
                 <div class="range-track"><span id="range-progress"></span></div>

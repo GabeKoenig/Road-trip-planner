@@ -52,3 +52,10 @@
 
 **Summary of response:** Opened the local Road Trip Planner in the browser and confirmed the app loaded successfully.
 **Files changed:** `prompt-logs/gabekoenig.md`
+
+## 2026-12-03 14:59 (local time)
+**Prompt:**
+> I want the vehicle section to be auto calculated by selecting the exact vehicle from a drop down. then I want the app to gather the correct information on tank capacity, fuel economy, if there is a reserve or not etc.
+
+**Summary of response:** Integrated the EPA-backed year/make/model/engine selector with the incoming route-stop and duration-unit changes. Verified live EPA selection, fuel calculations, unit conversion, clearing stale vehicle values, unsupported hydrogen handling, and lookup-error/manual-entry fallback in the browser.
+**Files changed:** `app.js`, `index.html`, `spec.md`, `styles.css`, `prompt-logs/gabekoenig.md`

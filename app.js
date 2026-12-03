@@ -8,6 +8,8 @@
   const KILOMETERS_PER_MILE = 1 / MILES_PER_KILOMETER;
   const LITERS_PER_100KM_TO_MPG = 235.214583;
   const MAX_NEARBY_PLACES = 100;
+  const EPA_VEHICLE_API = "https://www.fueleconomy.gov/ws/rest/vehicle";
+  const MIN_VEHICLE_YEAR = 2000;
   const DEFAULT_PACKING = [
     "Driver's license",
     "Phone charger",
@@ -98,6 +100,8 @@
   let chosenLocationIndex = 0;
   let chooseLocationResolve = null;
   let routeAlternatives = [];
+  let vehicleLookupVersion = 0;
+  const vehicleMenuCache = new Map();
 
   function makeId() {
     return typeof crypto !== "undefined" && crypto.randomUUID
@@ -173,7 +177,8 @@
         fuelEconomyMpg: 24,
         tankGallons: 14,
         currentGallons: 11,
-        reserveGallons: 1.4
+        reserveGallons: 1.4,
+        epaSelection: null
       },
       budget: {
         travelers: 2,
@@ -348,16 +353,39 @@
     const current = Number(state.vehicle.currentGallons);
     const reserve = Number(state.vehicle.reserveGallons);
     const tank = Number(state.vehicle.tankGallons);
-    if (![mpg, current, reserve, tank].every(Number.isFinite) || mpg <= 0 || tank <= 0) {
-      return { valid: false, rangeMiles: 0, fuelRequired: 0, fuelCost: null, advice: "Enter valid vehicle details to estimate fuel." };
+    if (!Number.isFinite(mpg) || mpg <= 0) {
+      return {
+        valid: false,
+        rangeMiles: 0,
+        fullRangeMiles: null,
+        fuelRequired: null,
+        fuelCost: null,
+        fuelToBuy: null,
+        advice: "Select an EPA vehicle or enter fuel economy manually to estimate fuel."
+      };
     }
 
     const totalMiles = currentRouteMiles();
-    const usableRangeMiles = Math.max(0, current - reserve) * mpg;
     const totalFuelRequired = totalMiles / mpg;
     const fuelCost = Number.isFinite(state.budget.fuelPricePerGallon)
       ? totalFuelRequired * state.budget.fuelPricePerGallon
       : null;
+    const hasTank = Number.isFinite(tank) && tank > 0;
+    const hasCurrent = state.vehicle.currentGallons !== null && Number.isFinite(current) && current >= 0;
+    const hasReserve = state.vehicle.reserveGallons !== null && Number.isFinite(reserve) && reserve >= 0;
+    if (!hasTank || !hasCurrent || !hasReserve) {
+      return {
+        valid: false,
+        rangeMiles: 0,
+        fullRangeMiles: 0,
+        fuelRequired: totalFuelRequired,
+        fuelCost,
+        fuelToBuy: null,
+        advice: "Enter the tank capacity, current fuel, and your trip reserve to estimate driving range and refueling."
+      };
+    }
+
+    const usableRangeMiles = Math.max(0, current - reserve) * mpg;
     let remainingFuel = current;
     let cumulativeMiles = 0;
     let recommendation = null;
@@ -444,18 +472,20 @@
     const unit = state.units === "metric" ? "km" : "mi";
     const range = result.rangeMiles * (state.units === "metric" ? KILOMETERS_PER_MILE : 1);
     const fullRange = (result.fullRangeMiles || 0) * (state.units === "metric" ? KILOMETERS_PER_MILE : 1);
-    const fuelRequired = displayFuel(result.fuelRequired || 0);
-    const fuelToBuy = displayFuel(result.fuelToBuy || 0);
-    $("#usable-range").innerHTML = `${formatNumber(range, 0)} <small>${unit}</small>`;
-    $("#full-tank-range").textContent = `${formatNumber(fullRange, 0)} ${unit}`;
-    $("#trip-fuel-required").textContent = `${formatNumber(fuelRequired, 1)} ${displayFuelUnit()}`;
-    $("#fuel-to-buy").textContent = `${formatNumber(fuelToBuy, 1)} ${displayFuelUnit()}`;
+    const fuelRequired = Number.isFinite(result.fuelRequired) ? displayFuel(result.fuelRequired) : null;
+    const fuelToBuy = Number.isFinite(result.fuelToBuy) ? displayFuel(result.fuelToBuy) : null;
+    $("#usable-range").innerHTML = result.valid ? `${formatNumber(range, 0)} <small>${unit}</small>` : "—";
+    $("#full-tank-range").textContent = result.valid ? `${formatNumber(fullRange, 0)} ${unit}` : "—";
+    $("#trip-fuel-required").textContent = fuelRequired === null ? "—" : `${formatNumber(fuelRequired, 1)} ${displayFuelUnit()}`;
+    $("#fuel-to-buy").textContent = fuelToBuy === null ? "—" : `${formatNumber(fuelToBuy, 1)} ${displayFuelUnit()}`;
     const ratio = result.fullRangeMiles > 0 ? Math.min(1, result.rangeMiles / result.fullRangeMiles) : 0;
     $("#range-progress").style.width = `${Math.max(0, ratio * 100)}%`;
     const nextStop = state.stops.find((stop) => stop.isWaypoint) || state.destination;
     const distanceToNext = state.stops.length ? (routeLegs()[0] || {}).distanceMiles || 0 : currentRouteMiles();
     const nextDistance = distanceToNext * (state.units === "metric" ? KILOMETERS_PER_MILE : 1);
-    $("#range-caption").textContent = result.rangeMiles <= 0
+    $("#range-caption").textContent = !result.valid
+      ? "Enter the remaining vehicle details to calculate range."
+      : result.rangeMiles <= 0
       ? "Current fuel is at or below your reserve."
       : result.rangeMiles < distanceToNext
         ? `Less than the ${formatNumber(nextDistance, 0)} ${unit} to your next stop.`
@@ -480,7 +510,7 @@
     $("#cost-per-person").textContent = total === null || travelers < 1 ? "—" : formatCurrency(total / travelers);
     $("#fuel-cost-note").textContent = result.fuelCost === null
       ? "Fuel cost not estimated — enter a fuel price to include it."
-      : `Fuel ${formatCurrency(result.fuelCost)} · ${formatNumber(result.fuelRequired, 1)} gal estimated`;
+      : `Fuel ${formatCurrency(result.fuelCost)} · ${formatNumber(result.fuelRequired, 1)} ${displayFuelUnit()} estimated`;
   }
 
   function formatCurrency(amount) {
@@ -739,6 +769,233 @@
     container.hidden = false;
   }
 
+  function setVehicleDataStatus(message, isError) {
+    const status = $("#vehicle-data-status");
+    status.textContent = message;
+    status.classList.toggle("vehicle-data-error", Boolean(isError));
+    $("#retry-vehicle-lookup").hidden = !isError;
+  }
+
+  function setVehicleMenu(select, items, placeholder) {
+    select.replaceChildren(new Option(placeholder, ""));
+    items.forEach((item) => select.add(new Option(item.text, item.value)));
+    select.disabled = items.length === 0;
+  }
+
+  async function fetchVehicleMenu(path, params) {
+    const url = new URL(`${EPA_VEHICLE_API}/${path}`);
+    Object.entries({ ...params, format: "json" }).forEach(([key, value]) => {
+      url.searchParams.set(key, String(value));
+    });
+    const cacheKey = url.toString();
+    if (vehicleMenuCache.has(cacheKey)) return vehicleMenuCache.get(cacheKey);
+
+    const response = await fetch(url, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) throw new Error(`Vehicle lookup returned ${response.status}.`);
+    const payload = await response.json();
+    const menu = payload && payload.menuItem;
+    const items = Array.isArray(menu) ? menu : menu && typeof menu === "object" ? [menu] : [];
+    if (payload !== null && !Array.isArray(menu) && (!menu || typeof menu !== "object")) {
+      throw new Error("Vehicle lookup returned an unexpected response.");
+    }
+    const normalized = items
+      .filter((item) => item && item.value !== undefined && item.text !== undefined)
+      .map((item) => ({ text: String(item.text), value: String(item.value) }));
+    vehicleMenuCache.set(cacheKey, normalized);
+    return normalized;
+  }
+
+  async function loadVehicleYears() {
+    const yearSelect = $("#vehicle-year");
+    yearSelect.disabled = true;
+    yearSelect.replaceChildren(new Option("Loading model years…", ""));
+    setVehicleDataStatus("Loading available EPA vehicle records.");
+    try {
+      const items = await fetchVehicleMenu("menu/year", {});
+      const years = items
+        .filter((item) => Number(item.value) >= MIN_VEHICLE_YEAR)
+        .sort((a, b) => Number(b.value) - Number(a.value));
+      if (!years.length) throw new Error("No supported model years were returned.");
+      setVehicleMenu(yearSelect, years, "Select model year");
+      $("#retry-vehicle-lookup").hidden = true;
+      setVehicleDataStatus("Sample vehicle values shown. Select an exact model to load its EPA combined fuel economy.");
+      await restoreVehicleControls();
+    } catch (error) {
+      yearSelect.replaceChildren(new Option("Vehicle lookup unavailable", ""));
+      setVehicleDataStatus(`Vehicle lookup failed: ${error.message} Enter fuel economy manually or retry.`, true);
+    }
+  }
+
+  function clearSelectedVehicle() {
+    state.vehicle.name = "";
+    state.vehicle.fuelEconomyMpg = null;
+    state.vehicle.tankGallons = null;
+    state.vehicle.currentGallons = null;
+    state.vehicle.reserveGallons = null;
+    state.vehicle.epaSelection = null;
+    state.budget.fuelPricePerGallon = null;
+    syncFormFromState();
+    updateAllComputed();
+    markDirty("Vehicle changed. Select its exact engine option, then enter tank capacity, current fuel, trip reserve, and fuel price.");
+  }
+
+  function resetVehicleMenu(select, placeholder) {
+    select.replaceChildren(new Option(placeholder, ""));
+    select.disabled = true;
+  }
+
+  async function handleVehicleSelectorChange(select) {
+    const version = ++vehicleLookupVersion;
+    clearSelectedVehicle();
+
+    if (select.id === "vehicle-year") {
+      resetVehicleMenu($("#vehicle-make"), "Loading makes…");
+      resetVehicleMenu($("#vehicle-model"), "Select make first");
+      resetVehicleMenu($("#vehicle-option"), "Select model first");
+      if (!select.value) return;
+      setVehicleDataStatus("Loading makes for the selected year.");
+      try {
+        const items = await fetchVehicleMenu("menu/make", { year: select.value });
+        if (version !== vehicleLookupVersion) return;
+        setVehicleMenu($("#vehicle-make"), items, items.length ? "Select make" : "No makes available");
+        setVehicleDataStatus(items.length ? "Choose the vehicle make." : "No makes are available for this model year.");
+      } catch (error) {
+        if (version === vehicleLookupVersion) setVehicleDataStatus(`Vehicle lookup failed: ${error.message} Retry or enter fuel economy manually.`, true);
+      }
+      return;
+    }
+
+    if (select.id === "vehicle-make") {
+      resetVehicleMenu($("#vehicle-model"), "Loading models…");
+      resetVehicleMenu($("#vehicle-option"), "Select model first");
+      if (!select.value) return;
+      setVehicleDataStatus("Loading models for the selected make.");
+      try {
+        const items = await fetchVehicleMenu("menu/model", {
+          year: $("#vehicle-year").value,
+          make: select.value
+        });
+        if (version !== vehicleLookupVersion) return;
+        setVehicleMenu($("#vehicle-model"), items, items.length ? "Select model" : "No models available");
+        setVehicleDataStatus(items.length ? "Choose the vehicle model." : "No models are available for this make and year.");
+      } catch (error) {
+        if (version === vehicleLookupVersion) setVehicleDataStatus(`Vehicle lookup failed: ${error.message} Retry or enter fuel economy manually.`, true);
+      }
+      return;
+    }
+
+    if (select.id === "vehicle-model") {
+      resetVehicleMenu($("#vehicle-option"), "Loading engine options…");
+      if (!select.value) return;
+      setVehicleDataStatus("Loading EPA engine and transmission options.");
+      try {
+        const items = await fetchVehicleMenu("menu/options", {
+          year: $("#vehicle-year").value,
+          make: $("#vehicle-make").value,
+          model: select.value
+        });
+        if (version !== vehicleLookupVersion) return;
+        setVehicleMenu($("#vehicle-option"), items, items.length ? "Select engine option" : "No EPA options available");
+        setVehicleDataStatus(items.length ? "Choose the engine and transmission that match your vehicle." : "No EPA record matches this model. Enter fuel economy manually.");
+      } catch (error) {
+        if (version === vehicleLookupVersion) setVehicleDataStatus(`Vehicle lookup failed: ${error.message} Retry or enter fuel economy manually.`, true);
+      }
+      return;
+    }
+
+    if (select.id === "vehicle-option" && select.value) {
+      setVehicleDataStatus("Loading EPA fuel-economy details.");
+      try {
+        const response = await fetch(`${EPA_VEHICLE_API}/${encodeURIComponent(select.value)}?format=json`, {
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(10000)
+        });
+        if (!response.ok) throw new Error(`Vehicle details returned ${response.status}.`);
+        const vehicle = await response.json();
+        if (version !== vehicleLookupVersion) return;
+        if (!vehicle ||
+            String(vehicle.id) !== select.value ||
+            String(vehicle.year) !== $("#vehicle-year").value ||
+            String(vehicle.make) !== $("#vehicle-make").value ||
+            String(vehicle.model) !== $("#vehicle-model").value) {
+          throw new Error("The selected EPA vehicle record did not match the chosen year, make, and model.");
+        }
+        const fuelType = String(vehicle.fuelType1 || vehicle.fuelType || "").trim();
+        const mpg = Number(vehicle.comb08);
+        if (/electricity|hydrogen/i.test(fuelType) || !Number.isFinite(mpg) || mpg <= 0) {
+          setVehicleMenu(select, Array.from(select.options).slice(1).map((option) => ({
+            text: option.text,
+            value: option.value
+          })), "Select engine option");
+          setVehicleDataStatus("This EPA record is not a supported fuel-based vehicle. Choose another option or enter fuel economy manually.");
+          return;
+        }
+        const selection = {
+          id: String(vehicle.id),
+          year: String(vehicle.year),
+          make: String(vehicle.make),
+          model: String(vehicle.model),
+          option: select.selectedOptions[0].text,
+          fuelType,
+          combinedMpg: mpg,
+          source: "FuelEconomy.gov",
+          retrievedAt: new Date().toISOString(),
+          fuelEconomyEdited: false
+        };
+        state.vehicle.name = `${selection.year} ${selection.make} ${selection.model} — ${selection.option}`;
+        state.vehicle.fuelEconomyMpg = mpg;
+        state.vehicle.tankGallons = null;
+        state.vehicle.currentGallons = null;
+        state.vehicle.epaSelection = selection;
+        syncFormFromState();
+        updateAllComputed();
+        markDirty();
+        setVehicleDataStatus(`${selection.year} ${selection.make} ${selection.model} — ${selection.option} selected (${fuelType || "fuel type not listed"}). EPA combined fuel economy: ${formatNumber(displayEconomy(mpg), 1)} ${displayEconomyUnit()}; confirm tank capacity, current fuel, trip reserve, and fuel price.`);
+      } catch (error) {
+        if (version === vehicleLookupVersion) setVehicleDataStatus(`Could not load EPA details: ${error.message} Enter fuel economy manually or retry.`, true);
+      }
+    }
+  }
+
+  async function restoreVehicleControls() {
+    const selection = state.vehicle.epaSelection;
+    if (!selection || !$("#vehicle-year").options.length || $("#vehicle-year").disabled) return;
+    const version = ++vehicleLookupVersion;
+    try {
+      const year = String(selection.year);
+      $("#vehicle-year").value = year;
+      const makes = await fetchVehicleMenu("menu/make", { year });
+      if (version !== vehicleLookupVersion) return;
+      setVehicleMenu($("#vehicle-make"), makes, "Select make");
+      $("#vehicle-make").value = selection.make;
+      if (!$("#vehicle-make").value) throw new Error("The saved make is no longer available.");
+      const models = await fetchVehicleMenu("menu/model", { year, make: selection.make });
+      if (version !== vehicleLookupVersion) return;
+      setVehicleMenu($("#vehicle-model"), models, "Select model");
+      $("#vehicle-model").value = selection.model;
+      if (!$("#vehicle-model").value) throw new Error("The saved model is no longer available.");
+      const options = await fetchVehicleMenu("menu/options", {
+        year,
+        make: selection.make,
+        model: selection.model
+      });
+      if (version !== vehicleLookupVersion) return;
+      setVehicleMenu($("#vehicle-option"), options, "Select engine option");
+      $("#vehicle-option").value = selection.id;
+      if (!$("#vehicle-option").value) {
+        setVehicleDataStatus("This saved EPA vehicle option is no longer available. Choose a new option or enter fuel economy manually.", true);
+        return;
+      }
+      const edited = selection.fuelEconomyEdited ? " Fuel economy has been manually edited." : "";
+      setVehicleDataStatus(`${selection.year} ${selection.make} ${selection.model} selected from FuelEconomy.gov.${edited}`);
+    } catch (error) {
+      setVehicleDataStatus(`Saved vehicle selection could not be restored: ${error.message}`, true);
+    }
+  }
+
   function syncFormFromState() {
     $("#trip-name").value = state.name || "";
     $("#origin-name").value = state.origin.name || "";
@@ -748,11 +1005,18 @@
     $("#max-driving").value = String(state.maxDrivingHours || 2);
     $("#minimum-break").value = String(state.minimumBreakMinutes || 15);
     $("#unit-system").value = state.units || "us";
-    $("#vehicle-name").value = state.vehicle.name || "";
-    $("#fuel-economy").value = formatNumber(displayEconomy(state.vehicle.fuelEconomyMpg), 1);
-    $("#tank-capacity").value = formatNumber(displayFuel(state.vehicle.tankGallons), 1);
-    $("#current-fuel").value = formatNumber(displayFuel(state.vehicle.currentGallons), 1);
-    $("#fuel-reserve").value = formatNumber(displayFuel(state.vehicle.reserveGallons), 1);
+    $("#fuel-economy").value = Number.isFinite(state.vehicle.fuelEconomyMpg)
+      ? formatNumber(displayEconomy(state.vehicle.fuelEconomyMpg), 1)
+      : "";
+    $("#tank-capacity").value = Number.isFinite(state.vehicle.tankGallons)
+      ? formatNumber(displayFuel(state.vehicle.tankGallons), 1)
+      : "";
+    $("#current-fuel").value = Number.isFinite(state.vehicle.currentGallons)
+      ? formatNumber(displayFuel(state.vehicle.currentGallons), 1)
+      : "";
+    $("#fuel-reserve").value = Number.isFinite(state.vehicle.reserveGallons)
+      ? formatNumber(displayFuel(state.vehicle.reserveGallons), 1)
+      : "";
     $("#fuel-price").value = state.budget.fuelPricePerGallon === null
       ? ""
       : formatNumber(displayPrice(state.budget.fuelPricePerGallon), 2);
@@ -773,7 +1037,7 @@
     $("#economy-label").firstChild.textContent = `Fuel economy (${displayEconomyUnit()})`;
     $("#tank-label").firstChild.textContent = `Tank capacity (${fuelUnit})`;
     $("#current-fuel-label").firstChild.textContent = `Fuel now (${fuelUnit})`;
-    $("#reserve-label").firstChild.textContent = `Reserve (${fuelUnit})`;
+    $("#reserve-label").firstChild.textContent = `Trip reserve (${fuelUnit})`;
     $("#fuel-price-label").firstChild.textContent = `Estimated fuel price ($/${state.units === "metric" ? "L" : "gal"})`;
     $("#fuel-economy").setAttribute("aria-label", `Fuel economy in ${displayEconomyUnit()}`);
     $("#tank-capacity").setAttribute("aria-label", `Tank capacity in ${fuelUnit}`);
@@ -824,8 +1088,15 @@
     if (id === "route-preference") state.routePreference = input.value;
     if (id === "max-driving") state.maxDrivingHours = Number(input.value) || 2;
     if (id === "minimum-break") state.minimumBreakMinutes = Number(input.value) || 15;
-    if (id === "vehicle-name") state.vehicle.name = input.value;
-    if (id === "fuel-economy") state.vehicle.fuelEconomyMpg = readFuelEconomy();
+    if (id === "fuel-economy") {
+      state.vehicle.fuelEconomyMpg = readFuelEconomy();
+      if (state.vehicle.epaSelection) {
+        state.vehicle.epaSelection.fuelEconomyEdited = true;
+        setVehicleDataStatus("EPA vehicle selected; fuel economy has been manually edited.");
+      } else {
+        setVehicleDataStatus("Fuel economy is manually entered; no EPA vehicle record is selected.");
+      }
+    }
     if (id === "tank-capacity") state.vehicle.tankGallons = readFuelVolume(input);
     if (id === "current-fuel") state.vehicle.currentGallons = readFuelVolume(input);
     if (id === "fuel-reserve") state.vehicle.reserveGallons = readFuelVolume(input);
@@ -1797,6 +2068,7 @@
     clearNearbyPlaces("Trip changed. Search near this trip's route to see nearby options.");
     clearAlert();
     renderAll();
+    restoreVehicleControls();
     showAlert(`Opened “${state.name || "Untitled trip"}”.`, "info");
   }
 
@@ -1856,6 +2128,7 @@
       routeAlternatives = [];
       clearNearbyPlaces("Trip imported. Search near this route to see nearby options.");
       renderAll();
+      restoreVehicleControls();
       showAlert("Trip imported. Save it to keep it in this browser.", "info");
     } catch (error) {
       showAlert(`Could not import trip: ${error.message}`, "error");
@@ -1906,7 +2179,7 @@
     }
     const editableFieldIds = new Set([
       "trip-name", "origin-name", "destination-name", "departure-time",
-      "route-preference", "max-driving", "vehicle-name", "fuel-economy",
+      "route-preference", "max-driving", "fuel-economy",
       "minimum-break",
       "tank-capacity", "current-fuel", "fuel-reserve", "fuel-price",
       "travelers", "food-cost", "lodging-cost", "toll-cost", "misc-cost"
@@ -1918,6 +2191,10 @@
   function setupEvents() {
     document.addEventListener("input", handleInput);
     document.addEventListener("change", (event) => {
+      if (event.target.matches("#vehicle-year, #vehicle-make, #vehicle-model, #vehicle-option")) {
+        handleVehicleSelectorChange(event.target);
+        return;
+      }
       if (event.target.matches("[data-stop-field]")) {
         updateStateFromInput(event.target);
         if (event.target.dataset.stopField === "type" || event.target.dataset.stopField === "durationUnit") {
@@ -2029,6 +2306,13 @@
     $("#import-trip").addEventListener("click", () => $("#import-file").click());
     $("#import-file").addEventListener("change", (event) => importTrip(event.target.files[0]));
     $("#clear-data").addEventListener("click", clearLocalData);
+    $("#retry-vehicle-lookup").addEventListener("click", () => {
+      vehicleMenuCache.clear();
+      resetVehicleMenu($("#vehicle-make"), "Select year first");
+      resetVehicleMenu($("#vehicle-model"), "Select make first");
+      resetVehicleMenu($("#vehicle-option"), "Select model first");
+      loadVehicleYears();
+    });
     $$("[data-traveler-step]").forEach((button) => {
       button.addEventListener("click", () => changeTravelers(Number(button.dataset.travelerStep)));
     });
@@ -2098,6 +2382,7 @@
     setupNavigation();
     initMap();
     renderAll();
+    loadVehicleYears();
   }
 
   initialize();
