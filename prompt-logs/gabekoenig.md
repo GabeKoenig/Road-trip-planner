@@ -31,3 +31,10 @@
 
 **Summary of response:** Checked the repository status and branches, pulled `main` from `origin`, and confirmed there were no pending changes or merge conflicts.
 **Files changed:** `prompt-logs/gabekoenig.md`
+
+## 2026-12-03 13:52 (local time)
+**Prompt:**
+> Add a **Team workflow** section to the spec that says who is responsible for which features and other parts of the project. ask me any questions you have to complete this.
+
+**Summary of response:** Asked for the team roster and responsibilities, then replaced the spec's feature responsibility template with assignments for Gabe Koenig, Daxton Roberts, and Owen Alvord.
+**Files changed:** `spec.md`, `prompt-logs/gabekoenig.md`

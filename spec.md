@@ -715,12 +715,13 @@ Pass evidence is a unit-test assertion or manual calculation showing every resul
 - AI assistance is reviewed by a team member before inclusion.
 - Feature assignments may change after MVP scope and team availability are confirmed.
 
-### Feature Responsibility Template
+### Team Responsibilities
 
-- Team Member 1: [Name and GitHub username] — [Feature]
-- Team Member 2: [Name and GitHub username] — [Feature]
-- Team Member 3: [Name and GitHub username] — [Feature]
-- Team Member 4: [Name and GitHub username] — [Feature]
+- Gabe Koenig (@gabekoenig) — Overall implementation lead and app-substance owner. Responsible for the working application, shared data model, trip setup and route behavior, stops and timeline, vehicle and fuel calculations, budget and packing, local persistence, export, and integration across features.
+- Daxton Roberts (@DaxR10) — Specification and validation owner. Responsible for keeping `spec.md` aligned with the built application and maintaining the validation plan, test coverage, acceptance criteria, and verification evidence.
+- Owen Alvord (@OwenAlvord) — Documentation and product presentation owner. Responsible for `README.md`, at least two application screenshots, setup and GitHub Pages instructions, the team contribution report, and links to outside resources and data sources.
+
+Gabe leads implementation and resolves cross-feature technical decisions. Daxton reviews feature behavior against the specification and validates that acceptance criteria remain measurable. Owen reviews the user-facing workflow and records how the team implemented and documented it. All team members review shared-file changes, test the work assigned to them, and contribute through their own GitHub account.
 
 ### Development Sequence
 
