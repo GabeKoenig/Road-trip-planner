@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f4ed">
+    <meta name="description" content="A thoughtful road trip planner for routes, stops, fuel, schedules, and budgets.">
+    <title>Wayfarer — Road trip planner</title>
+    <link rel="preconnect" href="https://unpkg.com">
+    <link rel="preconnect" href="https://tile.openstreetmap.org">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Main navigation">
+        <a class="brand" href="#overview" aria-label="Wayfarer home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none"><circle cx="16" cy="16" r="13" stroke="currentColor" stroke-width="1.7"/><path d="m20.9 11.1-3.1 7.1-6.7 2.7 3-7 6.8-2.8Z" fill="currentColor"/><circle cx="16" cy="16" r="1.5" fill="#F5F4ED"/></svg>
+          </span>
+          <span class="brand-word">wayfarer<span>.</span></span>
+        </a>
+
+        <p class="nav-caption">PLAN YOUR TRIP</p>
+        <nav class="side-nav">
+          <a class="nav-link active" href="#overview"><span class="nav-icon">⌂</span> Overview</a>
+          <a class="nav-link" href="#route-section"><span class="nav-icon">↗</span> Route &amp; stops</a>
+          <a class="nav-link" href="#vehicle-section"><span class="nav-icon">◉</span> Vehicle &amp; fuel</a>
+          <a class="nav-link" href="#budget-section"><span class="nav-icon">＄</span> Trip budget</a>
+          <a class="nav-link" href="#packing-section"><span class="nav-icon">✓</span> Packing list</a>
+        </nav>
+
+        <div class="sidebar-bottom">
+          <div class="local-note">
+            <span class="local-note-icon" aria-hidden="true">⌁</span>
+            <div><strong>Your trips stay yours</strong><span>Saved in this browser</span></div>
+          </div>
+          <button class="text-button" id="clear-data" type="button">Clear local trip data</button>
+          <p class="sidebar-version">WAYFARER · PREVIEW 01</p>
+        </div>
+      </aside>
+
+      <main id="overview" class="main-content">
+        <header class="topbar">
+          <div class="breadcrumb"><span>My trips</span><span class="breadcrumb-slash">/</span><strong>Trip planner</strong></div>
+          <div class="topbar-actions">
+            <label class="sr-only" for="saved-trips">Open a saved trip</label>
+            <select id="saved-trips" class="saved-select" aria-label="Open a saved trip">
+              <option value="">Saved trips</option>
+            </select>
+            <button class="button button-outline button-small" id="save-trip" type="button"><span aria-hidden="true">⌑</span> Save trip</button>
+            <button class="button button-outline button-small delete-saved-button" id="delete-trip" type="button" aria-label="Delete saved trip" title="Delete saved trip" disabled>⌫</button>
+            <button class="button button-outline button-small import-button" id="import-trip" type="button">Import</button>
+            <button class="button button-dark button-small" id="export-trip" type="button">Export plan <span aria-hidden="true">↗</span></button>
+          </div>
+        </header>
+
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow"><span class="eyebrow-dot"></span> YOUR NEXT ADVENTURE</p>
+            <h1>Make the miles <em>mean more.</em></h1>
+            <p class="page-subtitle">A little planning makes room for the good parts.</p>
+            <label class="sr-only" for="trip-name">Trip name</label>
+            <input id="trip-name" class="trip-name-input" maxlength="80" value="California coast getaway" aria-label="Trip name">
+          </div>
+          <div class="heading-meta">
+            <span class="demo-pill"><span aria-hidden="true">✦</span> Interactive preview</span>
+            <label class="unit-control">Units
+              <select id="unit-system" aria-label="Measurement units">
+                <option value="us">Miles · gallons</option>
+                <option value="metric">Kilometers · liters</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div id="app-alert" class="app-alert" role="status" aria-live="polite" hidden></div>
+
+        <div class="dashboard-grid">
+          <div class="main-column">
+            <section class="card route-card" id="route-section" aria-labelledby="route-title">
+              <div class="card-heading route-heading">
+                <div>
+                  <p class="eyebrow eyebrow-muted">THE OPEN ROAD</p>
+                  <h2 id="route-title">Your route</h2>
+                </div>
+                <span id="route-status" class="status-chip status-demo"><span class="status-dot"></span> Sample estimate</span>
+              </div>
+
+              <form id="route-form" class="route-form">
+                <div class="route-locations">
+                  <div class="location-field">
+                    <span class="location-marker marker-start" aria-hidden="true"></span>
+                    <label for="origin-name">Starting point</label>
+                    <input id="origin-name" name="origin" autocomplete="street-address" value="San Francisco, CA" required>
+                  </div>
+                  <div class="location-connector" aria-hidden="true"><span></span></div>
+                  <div class="location-field">
+                    <span class="location-marker marker-end" aria-hidden="true"></span>
+                    <label for="destination-name">Destination</label>
+                    <input id="destination-name" name="destination" autocomplete="street-address" value="Los Angeles, CA" required>
+                  </div>
+                </div>
+                <button class="swap-button" id="swap-locations" type="button" aria-label="Swap starting point and destination">↕</button>
+                <div class="route-options">
+                  <label class="field-label" for="departure-time">Departing
+                    <input id="departure-time" type="datetime-local">
+                  </label>
+                  <label class="field-label" for="route-preference">Route preference
+                    <select id="route-preference">
+                      <option value="fastest">Fastest route</option>
+                      <option value="shortest" disabled>Shortest · unavailable</option>
+                      <option value="avoid-tolls" disabled>Avoid tolls · unavailable</option>
+                      <option value="avoid-highways" disabled>Avoid highways · unavailable</option>
+                    </select>
+                  </label>
+                  <button class="button button-dark calculate-button" id="calculate-route" type="button">
+                    <span aria-hidden="true">⌕</span> Calculate route
+                  </button>
+                </div>
+              </form>
+
+              <div id="route-alternatives" class="route-alternatives" hidden></div>
+              <details class="manual-route" id="manual-route">
+                <summary>Enter route estimate manually</summary>
+                <div class="manual-fields">
+                  <label class="field-label" id="manual-distance-label" for="manual-distance">Distance (mi)
+                    <input id="manual-distance" type="number" min="0" step="0.1" value="382">
+                  </label>
+                  <label class="field-label" for="manual-duration">Driving time (hours)
+                    <input id="manual-duration" type="number" min="0" step="0.1" value="5.9">
+                  </label>
+                  <button class="button button-outline" id="use-manual-route" type="button">Use this estimate</button>
+                </div>
+                <p class="field-hint">Use this when online routing is unavailable. Manual values are labeled as estimates.</p>
+              </details>
+
+              <div class="map-wrap">
+                <div id="map" role="region" aria-label="Interactive map showing the planned route"></div>
+                <div class="map-overlay map-top-left"><span class="map-live-dot"></span> ROUTE OVERVIEW</div>
+                <div class="map-overlay map-bottom-left" id="map-caption">San Francisco <span>→</span> Los Angeles</div>
+                <div class="map-zoom-hint" aria-hidden="true">Scroll to zoom</div>
+              </div>
+
+              <div class="route-summary" aria-label="Route summary">
+                <div class="summary-metric"><span class="metric-icon metric-distance">↗</span><div><span class="metric-label">TOTAL DISTANCE</span><strong id="route-distance">382 <small>mi</small></strong></div></div>
+                <div class="summary-divider"></div>
+                <div class="summary-metric"><span class="metric-icon metric-time">◷</span><div><span class="metric-label">DRIVING TIME</span><strong id="route-duration">5 hr 54 min</strong></div></div>
+                <div class="summary-divider"></div>
+                <div class="summary-metric"><span class="metric-icon metric-arrival">⚑</span><div><span class="metric-label">EST. ARRIVAL</span><strong id="route-arrival">Today, 1:54 PM</strong></div></div>
+              </div>
+              <p class="provider-note" id="provider-note">Sample route for preview. Calculate a route to request current directions.</p>
+            </section>
+
+            <section class="card stops-card" aria-labelledby="stops-title">
+              <div class="card-heading">
+                <div>
+                  <p class="eyebrow eyebrow-muted">MAKE TIME FOR A PAUSE</p>
+                  <h2 id="stops-title">Stops along the way <span id="stop-count" class="count-badge">1</span></h2>
+                </div>
+                <button class="button button-text" id="add-stop" type="button"><span class="plus-icon">＋</span> Add a stop</button>
+              </div>
+              <div class="stop-list" id="stop-list"></div>
+              <form id="add-stop-form" class="add-stop-form" hidden>
+                <div class="add-stop-fields">
+                  <label class="field-label" for="new-stop-name">Place or address
+                    <input id="new-stop-name" required placeholder="e.g. Kettleman City, CA">
+                  </label>
+                  <label class="field-label" for="new-stop-type">Stop type
+                    <select id="new-stop-type">
+                      <option value="rest">Rest break</option><option value="meal">Meal</option><option value="fuel">Fuel</option><option value="overnight">Overnight</option><option value="custom">Custom</option>
+                    </select>
+                  </label>
+                  <label class="field-label duration-input" for="new-stop-duration">Duration (min)
+                    <input id="new-stop-duration" type="number" min="0" max="10080" value="30">
+                  </label>
+                </div>
+                <div class="add-stop-actions">
+                  <button class="button button-text" id="cancel-add-stop" type="button">Cancel</button>
+                  <button class="button button-dark button-small" type="submit">Add stop</button>
+                </div>
+              </form>
+            </section>
+
+            <section class="card timeline-card" aria-labelledby="timeline-title">
+              <div class="card-heading">
+                <div>
+                  <p class="eyebrow eyebrow-muted">AT A GLANCE</p>
+                  <h2 id="timeline-title">Trip timeline</h2>
+                </div>
+                <div class="timeline-controls">
+                  <label class="interval-control">Max driving stretch
+                    <select id="max-driving">
+                      <option value="1.5">1.5 hours</option>
+                      <option value="2" selected>2 hours</option>
+                      <option value="3">3 hours</option>
+                      <option value="4">4 hours</option>
+                      <option value="5">5 hours</option>
+                    </select>
+                  </label>
+                  <label class="interval-control">Min. break
+                    <select id="minimum-break">
+                      <option value="15" selected>15 minutes</option>
+                      <option value="30">30 minutes</option>
+                      <option value="45">45 minutes</option>
+                      <option value="60">60 minutes</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+              <div id="timeline-list" class="timeline-list"></div>
+              <div class="timeline-footer">
+                <span><span class="timeline-footer-icon">◷</span> Total trip time</span>
+                <strong id="total-trip-time">6 hr 24 min</strong>
+              </div>
+              <p id="break-warning" class="break-warning" role="status" hidden></p>
+            </section>
+          </div>
+
+          <aside class="rail-column" aria-label="Vehicle, budget, and packing">
+            <section class="card vehicle-card" id="vehicle-section" aria-labelledby="vehicle-title">
+              <div class="card-heading">
+                <div>
+                  <p class="eyebrow eyebrow-muted">KNOW YOUR RANGE</p>
+                  <h2 id="vehicle-title">Your vehicle</h2>
+                </div>
+                <span class="vehicle-icon" aria-hidden="true">⌁</span>
+              </div>
+              <label class="field-label" for="vehicle-name">Vehicle name
+                <input id="vehicle-name" value="The road trip car" maxlength="60">
+              </label>
+              <div class="vehicle-fields">
+                <label class="field-label" id="economy-label" for="fuel-economy">Fuel economy (MPG)
+                  <input id="fuel-economy" type="number" min="1" max="100" step="0.1" value="24">
+                </label>
+                <label class="field-label" id="tank-label" for="tank-capacity">Tank capacity (gal)
+                  <input id="tank-capacity" type="number" min="1" max="200" step="0.1" value="14">
+                </label>
+                <label class="field-label" id="current-fuel-label" for="current-fuel">Fuel now (gal)
+                  <input id="current-fuel" type="number" min="0" max="200" step="0.1" value="11">
+                </label>
+                <label class="field-label" id="reserve-label" for="fuel-reserve">Reserve (gal)
+                  <input id="fuel-reserve" type="number" min="0" max="200" step="0.1" value="1.4">
+                </label>
+              </div>
+              <label class="field-label" id="fuel-price-label" for="fuel-price">Estimated fuel price ($/gal)
+                <input id="fuel-price" type="number" min="0" step="0.01" value="4.25">
+              </label>
+              <div class="range-card">
+                <div class="range-copy"><span>Range before reserve</span><strong id="usable-range">230 <small>mi</small></strong></div>
+                <div class="range-track"><span id="range-progress"></span></div>
+                <p id="range-caption">Your current fuel can cover this next stretch.</p>
+              </div>
+              <div class="vehicle-extra-stats">
+                <div><span>Full-tank range</span><strong id="full-tank-range">336 mi</strong></div>
+                <div><span>Fuel for this trip</span><strong id="trip-fuel-required">15.9 gal</strong></div>
+                <div><span>Fuel to buy</span><strong id="fuel-to-buy">4.9 gal</strong></div>
+              </div>
+              <div id="fuel-advice" class="fuel-advice" role="status"></div>
+            </section>
+
+            <section class="card budget-card" id="budget-section" aria-labelledby="budget-title">
+              <div class="card-heading">
+                <div>
+                  <p class="eyebrow eyebrow-muted">PLAN THE SPEND</p>
+                  <h2 id="budget-title">Trip budget</h2>
+                </div>
+                <span class="budget-icon" aria-hidden="true">$</span>
+              </div>
+              <div class="traveler-row">
+                <label class="field-label" for="travelers">Travelers</label>
+                <div class="stepper">
+                  <button type="button" data-traveler-step="-1" aria-label="Remove one traveler">−</button>
+                  <input id="travelers" type="number" min="1" max="100" value="2" aria-label="Number of travelers">
+                  <button type="button" data-traveler-step="1" aria-label="Add one traveler">+</button>
+                </div>
+              </div>
+              <div class="budget-fields">
+                <label class="budget-field" for="food-cost"><span>Food</span><span class="money-input"><span>$</span><input id="food-cost" type="number" min="0" step="0.01" value="90"></span></label>
+                <label class="budget-field" for="lodging-cost"><span>Lodging</span><span class="money-input"><span>$</span><input id="lodging-cost" type="number" min="0" step="0.01" value="0"></span></label>
+                <label class="budget-field" for="toll-cost"><span>Tolls</span><span class="money-input"><span>$</span><input id="toll-cost" type="number" min="0" step="0.01" value="0"></span></label>
+                <label class="budget-field" for="misc-cost"><span>Other</span><span class="money-input"><span>$</span><input id="misc-cost" type="number" min="0" step="0.01" value="25"></span></label>
+              </div>
+              <div class="budget-total">
+                <div><span>ESTIMATED TOTAL</span><strong id="budget-total">$0.00</strong></div>
+                <div class="per-person"><span>Per person</span><strong id="cost-per-person">$0.00</strong></div>
+              </div>
+              <p class="budget-footnote" id="fuel-cost-note">Fuel estimate uses your vehicle and route details.</p>
+            </section>
+
+            <section class="card packing-card" id="packing-section" aria-labelledby="packing-title">
+              <div class="card-heading">
+                <div>
+                  <p class="eyebrow eyebrow-muted">THE LITTLE THINGS</p>
+                  <h2 id="packing-title">Packing list</h2>
+                </div>
+                <button class="icon-button" id="reset-packing" type="button" aria-label="Reset packing checklist" title="Reset checklist">↻</button>
+              </div>
+              <div id="packing-list" class="packing-list"></div>
+              <form id="add-packing-form" class="add-packing-form">
+                <label class="sr-only" for="new-packing-item">Add a packing item</label>
+                <input id="new-packing-item" maxlength="80" placeholder="Add your own item…">
+                <button type="submit" aria-label="Add packing item">＋</button>
+              </form>
+            </section>
+          </aside>
+        </div>
+
+        <footer class="page-footer">
+          <span>Thoughtful plans. Unforgettable detours.</span>
+          <span>ROUTES &amp; ESTIMATES ARE FOR PLANNING ONLY</span>
+        </footer>
+      </main>
+    </div>
+
+    <dialog id="location-dialog" class="location-dialog" aria-labelledby="location-dialog-title">
+      <form method="dialog" class="location-dialog-content">
+        <p class="eyebrow eyebrow-muted">LOCATION SEARCH</p>
+        <h2 id="location-dialog-title">Choose the right place</h2>
+        <p id="location-dialog-prompt" class="dialog-copy"></p>
+        <div id="location-options" class="location-options"></div>
+        <div class="dialog-actions">
+          <button class="button button-outline" id="cancel-location" type="button">Cancel</button>
+          <button class="button button-dark" id="confirm-location" type="button" disabled>Use selected place</button>
+        </div>
+      </form>
+    </dialog>
+    <input id="import-file" type="file" accept="application/json,.json" hidden>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+      integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <script src="app.js"></script>
+  </body>
+</html>

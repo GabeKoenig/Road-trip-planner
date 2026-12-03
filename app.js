@@ -1,0 +1,1513 @@
+(function () {
+  "use strict";
+
+  const STORE_KEY = "wayfarer.trips.v1";
+  const CURRENT_SCHEMA = 1;
+  const MILES_PER_KILOMETER = 0.6213711922;
+  const LITERS_PER_GALLON = 3.785411784;
+  const KILOMETERS_PER_MILE = 1 / MILES_PER_KILOMETER;
+  const LITERS_PER_100KM_TO_MPG = 235.214583;
+  const DEFAULT_PACKING = [
+    "Driver's license",
+    "Phone charger",
+    "Water bottles",
+    "Sunglasses",
+    "First-aid kit",
+    "Snacks"
+  ];
+  const STOP_LABELS = {
+    rest: "Rest break",
+    meal: "Meal",
+    fuel: "Fuel stop",
+    overnight: "Overnight",
+    sightseeing: "Sightseeing",
+    attraction: "Attraction",
+    custom: "Custom stop"
+  };
+  const $ = (selector) => document.querySelector(selector);
+  const $$ = (selector) => Array.from(document.querySelectorAll(selector));
+
+  let state = createDemoTrip();
+  let savedTrips = [];
+  let dirty = false;
+  let map = null;
+  let mapLayers = null;
+  let lastGeocodeAt = 0;
+  let chosenLocationIndex = 0;
+  let chooseLocationResolve = null;
+  let routeAlternatives = [];
+
+  function makeId() {
+    return typeof crypto !== "undefined" && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `trip-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  }
+
+  function localDateTimeValue(date) {
+    const pad = (value) => String(value).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+
+  function createDemoTrip() {
+    const departure = new Date();
+    departure.setDate(departure.getDate() + 1);
+    departure.setHours(8, 0, 0, 0);
+    return {
+      schemaVersion: CURRENT_SCHEMA,
+      id: makeId(),
+      name: "California coast getaway",
+      units: "us",
+      origin: {
+        id: "origin",
+        name: "San Francisco, CA",
+        address: "San Francisco, California",
+        lat: 37.7749,
+        lon: -122.4194,
+        geocodeStatus: "demo"
+      },
+      destination: {
+        id: "destination",
+        name: "Los Angeles, CA",
+        address: "Los Angeles, California",
+        lat: 34.0522,
+        lon: -118.2437,
+        geocodeStatus: "demo"
+      },
+      departureTime: localDateTimeValue(departure),
+      routePreference: "fastest",
+      maxDrivingHours: 2,
+      minimumBreakMinutes: 15,
+      route: {
+        distanceMiles: 382,
+        durationSeconds: 5 * 3600 + 54 * 60,
+        status: "demo",
+        provider: "Sample route",
+        retrievedAt: null,
+        geometry: [],
+        legs: [
+          { distanceMiles: 195, durationSeconds: 2 * 3600 + 55 * 60 },
+          { distanceMiles: 187, durationSeconds: 2 * 3600 + 59 * 60 }
+        ],
+        alternatives: []
+      },
+      stops: [{
+        id: makeId(),
+        name: "Kettleman City, CA",
+        address: "Kettleman City, California",
+        lat: 36.0083,
+        lon: -119.9629,
+        geocodeStatus: "demo",
+        type: "fuel",
+        durationMinutes: 30,
+        isWaypoint: true,
+        isOvernight: false,
+        fuelAddedGallons: 0,
+        lodgingCost: 0,
+        notes: ""
+      }],
+      vehicle: {
+        name: "The road trip car",
+        fuelEconomyMpg: 24,
+        tankGallons: 14,
+        currentGallons: 11,
+        reserveGallons: 1.4
+      },
+      budget: {
+        travelers: 2,
+        fuelPricePerGallon: 4.25,
+        foodCost: 90,
+        lodgingCost: 0,
+        tollCost: 0,
+        miscellaneousCost: 25
+      },
+      packingItems: DEFAULT_PACKING.map((name, index) => ({
+        id: `packing-${index}`,
+        name,
+        checked: index < 2,
+        isCustom: false
+      })),
+      updatedAt: new Date().toISOString()
+    };
+  }
+
+  function showAlert(message, kind) {
+    const alert = $("#app-alert");
+    alert.textContent = message;
+    alert.classList.toggle("error", kind === "error");
+    alert.hidden = false;
+  }
+
+  function clearAlert() {
+    $("#app-alert").hidden = true;
+    $("#app-alert").textContent = "";
+    $("#app-alert").classList.remove("error");
+  }
+
+  function markDirty(message) {
+    dirty = true;
+    $("#save-trip").setAttribute("aria-label", "Save changes to this trip");
+    showAlert(message || "Unsaved changes — save this trip to keep it in this browser.", "info");
+  }
+
+  function valueNumber(input, fallback) {
+    if (!input || input.value.trim() === "") return fallback;
+    const number = Number(input.value);
+    return Number.isFinite(number) ? number : fallback;
+  }
+
+  function formatDistance(miles, compact) {
+    const value = state.units === "metric" ? miles * KILOMETERS_PER_MILE : miles;
+    const unit = state.units === "metric" ? "km" : "mi";
+    return `${formatNumber(value, 0)} ${unit}`;
+  }
+
+  function formatNumber(value, digits) {
+    return new Intl.NumberFormat(undefined, {
+      maximumFractionDigits: digits === undefined ? 1 : digits,
+      minimumFractionDigits: 0
+    }).format(Number.isFinite(value) ? value : 0);
+  }
+
+  function formatDuration(seconds) {
+    const totalMinutes = Math.max(0, Math.round((seconds || 0) / 60));
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    if (!hours) return `${minutes} min`;
+    if (!minutes) return `${hours} hr`;
+    return `${hours} hr ${String(minutes).padStart(2, "0")} min`;
+  }
+
+  function formatClock(date) {
+    return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(date);
+  }
+
+  function formatShortDateTime(date) {
+    return new Intl.DateTimeFormat(undefined, {
+      month: "short", day: "numeric", hour: "numeric", minute: "2-digit"
+    }).format(date);
+  }
+
+  function formatDateLabel(date) {
+    const now = new Date();
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    if (date.toDateString() === now.toDateString()) return `Today, ${formatClock(date)}`;
+    if (date.toDateString() === tomorrow.toDateString()) return `Tomorrow, ${formatClock(date)}`;
+    return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(date);
+  }
+
+  function displayFuel(gallons) {
+    return state.units === "metric" ? gallons * LITERS_PER_GALLON : gallons;
+  }
+
+  function displayEconomy(mpg) {
+    return state.units === "metric" ? LITERS_PER_100KM_TO_MPG / mpg : mpg;
+  }
+
+  function displayFuelUnit() {
+    return state.units === "metric" ? "L" : "gal";
+  }
+
+  function displayEconomyUnit() {
+    return state.units === "metric" ? "L/100 km" : "MPG";
+  }
+
+  function displayPrice(perGallon) {
+    return state.units === "metric" ? perGallon / LITERS_PER_GALLON : perGallon;
+  }
+
+  function readFuelEconomy() {
+    const raw = $("#fuel-economy").value.trim();
+    if (!raw) return NaN;
+    const input = Number(raw);
+    if (!Number.isFinite(input)) return NaN;
+    if (input <= 0) return NaN;
+    return state.units === "metric" ? LITERS_PER_100KM_TO_MPG / input : input;
+  }
+
+  function readFuelVolume(input) {
+    const raw = input.value.trim();
+    if (!raw) return NaN;
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return NaN;
+    return state.units === "metric" ? value / LITERS_PER_GALLON : value;
+  }
+
+  function currentRouteMiles() {
+    return Math.max(0, Number(state.route.distanceMiles) || 0);
+  }
+
+  function routeLegs() {
+    const count = state.stops.length + 1;
+    if (Array.isArray(state.route.legs) && state.route.legs.length === count) {
+      return state.route.legs.map((leg) => ({
+        distanceMiles: Math.max(0, Number(leg.distanceMiles) || 0),
+        durationSeconds: Math.max(0, Number(leg.durationSeconds) || 0)
+      }));
+    }
+
+    const points = [state.origin, ...state.stops, state.destination];
+    const weights = points.slice(1).map((point, index) => {
+      const previous = points[index];
+      if (hasCoordinates(previous) && hasCoordinates(point)) {
+        return Math.max(1, haversineMiles(previous, point));
+      }
+      return 1;
+    });
+    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0) || 1;
+    return weights.map((weight) => ({
+      distanceMiles: currentRouteMiles() * weight / totalWeight,
+      durationSeconds: state.route.durationSeconds * weight / totalWeight
+    }));
+  }
+
+  function hasCoordinates(location) {
+    return location && location.lat !== null && location.lat !== "" && location.lat !== undefined &&
+      location.lon !== null && location.lon !== "" && location.lon !== undefined &&
+      Number.isFinite(Number(location.lat)) && Number.isFinite(Number(location.lon));
+  }
+
+  function haversineMiles(a, b) {
+    const radians = (degrees) => degrees * Math.PI / 180;
+    const dLat = radians(b.lat - a.lat);
+    const dLon = radians(b.lon - a.lon);
+    const lat1 = radians(a.lat);
+    const lat2 = radians(b.lat);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+    return 3958.8 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+  }
+
+  function calculateFuel() {
+    const mpg = Number(state.vehicle.fuelEconomyMpg);
+    const current = Number(state.vehicle.currentGallons);
+    const reserve = Number(state.vehicle.reserveGallons);
+    const tank = Number(state.vehicle.tankGallons);
+    if (![mpg, current, reserve, tank].every(Number.isFinite) || mpg <= 0 || tank <= 0) {
+      return { valid: false, rangeMiles: 0, fuelRequired: 0, fuelCost: null, advice: "Enter valid vehicle details to estimate fuel." };
+    }
+
+    const totalMiles = currentRouteMiles();
+    const usableRangeMiles = Math.max(0, current - reserve) * mpg;
+    const totalFuelRequired = totalMiles / mpg;
+    const fuelCost = Number.isFinite(state.budget.fuelPricePerGallon)
+      ? totalFuelRequired * state.budget.fuelPricePerGallon
+      : null;
+    let remainingFuel = current;
+    let cumulativeMiles = 0;
+    let recommendation = null;
+    const legs = routeLegs();
+
+    for (let index = 0; index < legs.length; index += 1) {
+      const fuelStop = state.stops[index];
+      const leg = legs[index];
+      const fuelNeeded = leg.distanceMiles / mpg;
+      if (remainingFuel - fuelNeeded < reserve - 0.00001) {
+        recommendation = {
+          beforeStop: fuelStop ? fuelStop.name : state.destination.name,
+          remaining: Math.max(0, remainingFuel - fuelNeeded),
+          atMiles: cumulativeMiles + leg.distanceMiles
+        };
+        break;
+      }
+      remainingFuel -= fuelNeeded;
+      cumulativeMiles += leg.distanceMiles;
+      if (fuelStop && fuelStop.type === "fuel" && Number(fuelStop.fuelAddedGallons) > 0) {
+        remainingFuel = Math.min(tank, remainingFuel + Number(fuelStop.fuelAddedGallons));
+      }
+    }
+
+    let advice;
+    let safe = true;
+    if (recommendation) {
+      safe = false;
+      advice = `Fuel stop needed before ${recommendation.beforeStop}. Projected fuel would fall below your ${formatNumber(displayFuel(reserve), 1)} ${displayFuelUnit()} reserve.`;
+    } else {
+      advice = `Current fuel covers the planned route while keeping your reserve. Refills are only counted when you enter an amount.`;
+    }
+    return {
+      valid: true,
+      rangeMiles: usableRangeMiles,
+      fullRangeMiles: tank * mpg,
+      fuelRequired: totalFuelRequired,
+      fuelCost,
+      fuelToBuy: Math.max(0, totalFuelRequired - current),
+      recommendation,
+      advice,
+      safe
+    };
+  }
+
+  function updateAllComputed() {
+    renderRouteSummary();
+    renderFuel();
+    renderBudget();
+    renderTimeline();
+    renderMap(false);
+  }
+
+  function renderRouteSummary() {
+    const distance = currentRouteMiles();
+    $("#route-distance").innerHTML = `${formatNumber(state.units === "metric" ? distance * KILOMETERS_PER_MILE : distance, 0)} <small>${state.units === "metric" ? "km" : "mi"}</small>`;
+    $("#route-duration").textContent = formatDuration(state.route.durationSeconds);
+    const departure = new Date(state.departureTime);
+    const arrival = new Date(departure.getTime() + state.route.durationSeconds * 1000 + totalStopSeconds());
+    $("#route-arrival").textContent = Number.isNaN(arrival.getTime()) ? "Set departure" : formatDateLabel(arrival);
+    $("#map-caption").innerHTML = `${escapeHTML(state.origin.name || "Starting point")} <span>→</span> ${escapeHTML(state.destination.name || "Destination")}`;
+    const status = $("#route-status");
+    const statusMap = {
+      live: ["status-live", "Live route"],
+      manual: ["status-manual", "Manual estimate"],
+      cached: ["status-manual", "Cached route"],
+      stale: ["status-manual", "Stale route"],
+      demo: ["status-demo", "Sample estimate"],
+      estimated: ["status-manual", "Estimated route"],
+      unavailable: ["status-manual", "Route unavailable"]
+    };
+    const [className, label] = statusMap[state.route.status] || statusMap.estimated;
+    status.className = `status-chip ${className}`;
+    status.innerHTML = `<span class="status-dot"></span> ${label}`;
+    const provider = state.route.provider ? `Provider: ${state.route.provider}.` : "";
+    const retrieved = state.route.retrievedAt ? ` Retrieved ${formatShortDateTime(new Date(state.route.retrievedAt))}.` : "";
+    const manual = state.route.status === "manual" ? " Manually entered values are estimates, not live directions." : "";
+    const demo = state.route.status === "demo" ? " Sample route for preview. Calculate a route to request current directions." : "";
+    $("#provider-note").textContent = `${provider}${retrieved}${manual}${demo}`.trim();
+  }
+
+  function renderFuel() {
+    const result = calculateFuel();
+    const unit = state.units === "metric" ? "km" : "mi";
+    const range = result.rangeMiles * (state.units === "metric" ? KILOMETERS_PER_MILE : 1);
+    const fullRange = (result.fullRangeMiles || 0) * (state.units === "metric" ? KILOMETERS_PER_MILE : 1);
+    const fuelRequired = displayFuel(result.fuelRequired || 0);
+    const fuelToBuy = displayFuel(result.fuelToBuy || 0);
+    $("#usable-range").innerHTML = `${formatNumber(range, 0)} <small>${unit}</small>`;
+    $("#full-tank-range").textContent = `${formatNumber(fullRange, 0)} ${unit}`;
+    $("#trip-fuel-required").textContent = `${formatNumber(fuelRequired, 1)} ${displayFuelUnit()}`;
+    $("#fuel-to-buy").textContent = `${formatNumber(fuelToBuy, 1)} ${displayFuelUnit()}`;
+    const ratio = result.fullRangeMiles > 0 ? Math.min(1, result.rangeMiles / result.fullRangeMiles) : 0;
+    $("#range-progress").style.width = `${Math.max(0, ratio * 100)}%`;
+    const nextStop = state.stops.find((stop) => stop.isWaypoint) || state.destination;
+    const distanceToNext = state.stops.length ? (routeLegs()[0] || {}).distanceMiles || 0 : currentRouteMiles();
+    const nextDistance = distanceToNext * (state.units === "metric" ? KILOMETERS_PER_MILE : 1);
+    $("#range-caption").textContent = result.rangeMiles <= 0
+      ? "Current fuel is at or below your reserve."
+      : result.rangeMiles < distanceToNext
+        ? `Less than the ${formatNumber(nextDistance, 0)} ${unit} to your next stop.`
+        : "Your current fuel can cover this next stretch.";
+    const advice = $("#fuel-advice");
+    advice.textContent = result.advice;
+    advice.classList.toggle("safe", result.safe);
+  }
+
+  function renderBudget() {
+    const result = calculateFuel();
+    const values = [
+      result.fuelCost,
+      Number(state.budget.foodCost) || 0,
+      Number(state.budget.lodgingCost) || 0,
+      Number(state.budget.tollCost) || 0,
+      Number(state.budget.miscellaneousCost) || 0
+    ];
+    const total = values.every(Number.isFinite) ? values.reduce((sum, value) => sum + value, 0) : null;
+    const travelers = Number(state.budget.travelers);
+    $("#budget-total").textContent = total === null ? "—" : formatCurrency(total);
+    $("#cost-per-person").textContent = total === null || travelers < 1 ? "—" : formatCurrency(total / travelers);
+    $("#fuel-cost-note").textContent = result.fuelCost === null
+      ? "Fuel cost not estimated — enter a fuel price to include it."
+      : `Fuel ${formatCurrency(result.fuelCost)} · ${formatNumber(result.fuelRequired, 1)} gal estimated`;
+  }
+
+  function formatCurrency(amount) {
+    return new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" }).format(amount);
+  }
+
+  function totalStopSeconds() {
+    return state.stops.reduce((sum, stop) => sum + Math.max(0, Number(stop.durationMinutes) || 0) * 60, 0);
+  }
+
+  function renderTimeline() {
+    const rows = $("#timeline-list");
+    rows.replaceChildren();
+    const legs = routeLegs();
+    let elapsedSeconds = 0;
+    let continuousSeconds = 0;
+    const breakExceededAt = [];
+    const departure = new Date(state.departureTime);
+    const points = [{ type: "start", name: state.origin.name || "Starting point", detail: "Trip departure", time: departure, duration: "" }];
+
+    state.stops.forEach((stop, index) => {
+      const leg = legs[index] || { durationSeconds: 0, distanceMiles: 0 };
+      elapsedSeconds += leg.durationSeconds;
+      continuousSeconds += leg.durationSeconds;
+      const arrival = new Date(departure.getTime() + elapsedSeconds * 1000);
+      points.push({
+        type: "stop",
+        name: stop.name || "Planned stop",
+        detail: `${STOP_LABELS[stop.type] || "Stop"} · ${Math.max(0, Number(stop.durationMinutes) || 0)} min`,
+        time: arrival,
+        duration: `Drive ${formatDuration(leg.durationSeconds)}`
+      });
+      if (continuousSeconds > state.maxDrivingHours * 3600) {
+        breakExceededAt.push(stop.name || "your next stop");
+      }
+      if (Number(stop.durationMinutes) >= state.minimumBreakMinutes && ["rest", "meal", "fuel", "overnight", "custom"].includes(stop.type)) {
+        continuousSeconds = 0;
+      }
+      elapsedSeconds += Math.max(0, Number(stop.durationMinutes) || 0) * 60;
+    });
+
+    const finalLeg = legs[legs.length - 1] || { durationSeconds: 0 };
+    elapsedSeconds += finalLeg.durationSeconds;
+    continuousSeconds += finalLeg.durationSeconds;
+    const arrival = new Date(departure.getTime() + elapsedSeconds * 1000);
+    points.push({
+      type: "destination",
+      name: state.destination.name || "Destination",
+      detail: "Trip arrival",
+      time: arrival,
+      duration: `Drive ${formatDuration(finalLeg.durationSeconds)}`
+    });
+    if (continuousSeconds > state.maxDrivingHours * 3600) {
+      breakExceededAt.push(state.destination.name || "your destination");
+    }
+
+    for (const point of points) {
+      const row = document.createElement("div");
+      row.className = `timeline-row ${point.type}`;
+      const dot = document.createElement("span");
+      dot.className = "timeline-dot";
+      const time = document.createElement("span");
+      time.className = "timeline-time";
+      time.textContent = Number.isNaN(point.time.getTime()) ? "—" : formatClock(point.time);
+      const place = document.createElement("span");
+      place.className = "timeline-place";
+      place.textContent = point.name;
+      const detail = document.createElement("span");
+      detail.className = "timeline-detail";
+      detail.textContent = point.detail;
+      place.append(detail);
+      row.append(dot, time, place);
+      if (point.duration) {
+        const duration = document.createElement("span");
+        duration.className = "timeline-duration";
+        duration.textContent = point.duration;
+        row.append(duration);
+      }
+      rows.append(row);
+    }
+
+    const total = state.route.durationSeconds + totalStopSeconds();
+    $("#total-trip-time").textContent = formatDuration(total);
+    const warning = $("#break-warning");
+    if (breakExceededAt.length) {
+      const intervals = breakExceededAt.map((name) => `before ${name}`).join("; ");
+      warning.textContent = `Break recommended: driving intervals exceed ${state.maxDrivingHours} hours ${intervals}. Add a qualifying break to split each stretch.`;
+      warning.hidden = false;
+    } else {
+      warning.hidden = true;
+      warning.textContent = "";
+    }
+  }
+
+  function renderStops() {
+    const container = $("#stop-list");
+    container.replaceChildren();
+    $("#stop-count").textContent = String(state.stops.length);
+    state.stops.forEach((stop, index) => {
+      const row = document.createElement("div");
+      row.className = "stop-item";
+      row.dataset.stopId = stop.id;
+      const marker = document.createElement("span");
+      marker.className = "stop-marker";
+      marker.setAttribute("aria-hidden", "true");
+      marker.textContent = stop.type === "fuel" ? "⛽" : stop.type === "meal" ? "◒" : stop.type === "overnight" ? "⌂" : "⌖";
+      const main = document.createElement("div");
+      main.className = "stop-main";
+      const name = document.createElement("input");
+      name.className = "stop-name";
+      name.value = stop.name;
+      name.maxLength = 100;
+      name.setAttribute("aria-label", `Stop ${index + 1} location`);
+      name.dataset.stopField = "name";
+      const sub = document.createElement("div");
+      sub.className = "stop-sub";
+      const type = document.createElement("select");
+      type.className = "stop-type";
+      type.setAttribute("aria-label", `Stop ${index + 1} type`);
+      type.dataset.stopField = "type";
+      Object.entries(STOP_LABELS).forEach(([value, label]) => {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = label;
+        option.selected = stop.type === value;
+        type.append(option);
+      });
+      sub.append(type);
+      main.append(name, sub);
+
+      const duration = document.createElement("label");
+      duration.className = "stop-duration";
+      duration.textContent = "Duration";
+      const durationInput = document.createElement("input");
+      durationInput.type = "number";
+      durationInput.min = "0";
+      durationInput.max = "10080";
+      durationInput.step = "1";
+      durationInput.value = String(stop.durationMinutes);
+      durationInput.setAttribute("aria-label", `Stop ${index + 1} duration in minutes`);
+      durationInput.dataset.stopField = "durationMinutes";
+      duration.append(durationInput, document.createTextNode("min"));
+
+      const actions = document.createElement("div");
+      actions.className = "stop-actions";
+      actions.append(
+        stopAction("↑", `Move ${stop.name} up`, "up", index === 0),
+        stopAction("↓", `Move ${stop.name} down`, "down", index === state.stops.length - 1),
+        stopAction("×", `Remove ${stop.name}`, "remove", false, "remove")
+      );
+      row.append(marker, main, duration, actions);
+
+      if (stop.type === "fuel") {
+        const refill = document.createElement("label");
+        refill.className = "stop-duration";
+        refill.style.gridColumn = "2 / span 2";
+        refill.textContent = `Fuel added (${displayFuelUnit()})`;
+        const refillInput = document.createElement("input");
+        refillInput.type = "number";
+        refillInput.min = "0";
+        refillInput.max = String(displayFuel(state.vehicle.tankGallons));
+        refillInput.step = "0.1";
+        refillInput.value = String(formatNumber(displayFuel(Number(stop.fuelAddedGallons) || 0), 1));
+        refillInput.setAttribute("aria-label", `Fuel added at ${stop.name} in ${displayFuelUnit()}`);
+        refillInput.dataset.stopField = "fuelAdded";
+        refill.append(refillInput);
+        row.append(refill);
+      }
+      container.append(row);
+    });
+  }
+
+  function stopAction(label, text, action, disabled, extraClass) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `stop-action ${extraClass || ""}`;
+    button.textContent = label;
+    button.setAttribute("aria-label", text);
+    button.dataset.stopAction = action;
+    button.disabled = disabled;
+    return button;
+  }
+
+  function renderPacking() {
+    const container = $("#packing-list");
+    container.replaceChildren();
+    state.packingItems.forEach((item) => {
+      const label = document.createElement("label");
+      label.className = `packing-item${item.checked ? " checked" : ""}`;
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = Boolean(item.checked);
+      checkbox.dataset.packingId = item.id;
+      checkbox.setAttribute("aria-label", item.name);
+      const name = document.createElement("span");
+      name.textContent = item.name;
+      label.append(checkbox, name);
+      if (item.isCustom) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "remove-packing";
+        remove.textContent = "×";
+        remove.setAttribute("aria-label", `Remove ${item.name}`);
+        remove.dataset.removePacking = item.id;
+        label.append(remove);
+      }
+      container.append(label);
+    });
+  }
+
+  function renderSavedTrips() {
+    const select = $("#saved-trips");
+    const currentValue = select.value;
+    select.replaceChildren(new Option("Saved trips", ""));
+    savedTrips.forEach((trip) => {
+      select.add(new Option(trip.name || "Untitled trip", trip.id));
+    });
+    if (savedTrips.some((trip) => trip.id === currentValue)) select.value = currentValue;
+    $("#delete-trip").disabled = !savedTrips.some((trip) => trip.id === state.id);
+  }
+
+  function renderAlternativeRoutes() {
+    const container = $("#route-alternatives");
+    container.replaceChildren();
+    if (routeAlternatives.length < 2) {
+      container.hidden = true;
+      return;
+    }
+    routeAlternatives.forEach((route, index) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "route-alternative";
+      button.setAttribute("aria-pressed", index === state.route.alternativeIndex);
+      button.textContent = `${index === 0 ? "Recommended" : `Option ${index + 1}`} · ${formatDistance(route.distanceMiles)} · ${formatDuration(route.durationSeconds)}`;
+      button.addEventListener("click", () => selectAlternative(index));
+      container.append(button);
+    });
+    container.hidden = false;
+  }
+
+  function syncFormFromState() {
+    $("#trip-name").value = state.name || "";
+    $("#origin-name").value = state.origin.name || "";
+    $("#destination-name").value = state.destination.name || "";
+    $("#departure-time").value = state.departureTime || "";
+    $("#route-preference").value = state.routePreference || "fastest";
+    $("#max-driving").value = String(state.maxDrivingHours || 2);
+    $("#minimum-break").value = String(state.minimumBreakMinutes || 15);
+    $("#unit-system").value = state.units || "us";
+    $("#vehicle-name").value = state.vehicle.name || "";
+    $("#fuel-economy").value = formatNumber(displayEconomy(state.vehicle.fuelEconomyMpg), 1);
+    $("#tank-capacity").value = formatNumber(displayFuel(state.vehicle.tankGallons), 1);
+    $("#current-fuel").value = formatNumber(displayFuel(state.vehicle.currentGallons), 1);
+    $("#fuel-reserve").value = formatNumber(displayFuel(state.vehicle.reserveGallons), 1);
+    $("#fuel-price").value = state.budget.fuelPricePerGallon === null
+      ? ""
+      : formatNumber(displayPrice(state.budget.fuelPricePerGallon), 2);
+    $("#travelers").value = String(state.budget.travelers);
+    $("#food-cost").value = String(state.budget.foodCost);
+    $("#lodging-cost").value = String(state.budget.lodgingCost);
+    $("#toll-cost").value = String(state.budget.tollCost);
+    $("#misc-cost").value = String(state.budget.miscellaneousCost);
+    updateUnitLabels();
+    const distanceUnit = state.units === "metric" ? "km" : "mi";
+    $("#manual-distance-label").firstChild.textContent = `Distance (${distanceUnit})`;
+    $("#manual-distance").value = formatNumber(state.units === "metric" ? state.route.distanceMiles * KILOMETERS_PER_MILE : state.route.distanceMiles, 1);
+    $("#manual-duration").value = formatNumber(state.route.durationSeconds / 3600, 2);
+  }
+
+  function updateUnitLabels() {
+    const fuelUnit = displayFuelUnit();
+    $("#economy-label").firstChild.textContent = `Fuel economy (${displayEconomyUnit()})`;
+    $("#tank-label").firstChild.textContent = `Tank capacity (${fuelUnit})`;
+    $("#current-fuel-label").firstChild.textContent = `Fuel now (${fuelUnit})`;
+    $("#reserve-label").firstChild.textContent = `Reserve (${fuelUnit})`;
+    $("#fuel-price-label").firstChild.textContent = `Estimated fuel price ($/${state.units === "metric" ? "L" : "gal"})`;
+    $("#fuel-economy").setAttribute("aria-label", `Fuel economy in ${displayEconomyUnit()}`);
+    $("#tank-capacity").setAttribute("aria-label", `Tank capacity in ${fuelUnit}`);
+    $("#fuel-economy").min = state.units === "metric" ? "2.35" : "1";
+    $("#fuel-economy").max = state.units === "metric" ? "235.2" : "100";
+    ["#tank-capacity", "#current-fuel", "#fuel-reserve"].forEach((selector) => {
+      $(selector).max = state.units === "metric" ? "757" : "200";
+    });
+  }
+
+  function renderAll() {
+    syncFormFromState();
+    renderStops();
+    renderPacking();
+    renderSavedTrips();
+    renderAlternativeRoutes();
+    updateAllComputed();
+  }
+
+  function updateStateFromInput(input) {
+    const id = input.id;
+    if (id === "trip-name") state.name = input.value.slice(0, 80);
+    if (id === "origin-name") {
+      if (state.origin.name !== input.value) {
+        state.origin.name = input.value;
+        state.origin.address = input.value;
+        state.origin.lat = null;
+        state.origin.lon = null;
+        state.origin.geocodeStatus = "unavailable";
+        invalidateRoute();
+      }
+    }
+    if (id === "destination-name") {
+      if (state.destination.name !== input.value) {
+        state.destination.name = input.value;
+        state.destination.address = input.value;
+        state.destination.lat = null;
+        state.destination.lon = null;
+        state.destination.geocodeStatus = "unavailable";
+        invalidateRoute();
+      }
+    }
+    if (id === "departure-time") state.departureTime = input.value;
+    if (id === "route-preference") state.routePreference = input.value;
+    if (id === "max-driving") state.maxDrivingHours = Number(input.value) || 2;
+    if (id === "minimum-break") state.minimumBreakMinutes = Number(input.value) || 15;
+    if (id === "vehicle-name") state.vehicle.name = input.value;
+    if (id === "fuel-economy") state.vehicle.fuelEconomyMpg = readFuelEconomy();
+    if (id === "tank-capacity") state.vehicle.tankGallons = readFuelVolume(input);
+    if (id === "current-fuel") state.vehicle.currentGallons = readFuelVolume(input);
+    if (id === "fuel-reserve") state.vehicle.reserveGallons = readFuelVolume(input);
+    if (id === "fuel-price") {
+      if (input.value.trim() === "") {
+        state.budget.fuelPricePerGallon = null;
+      } else {
+        const price = valueNumber(input, displayPrice(state.budget.fuelPricePerGallon || 0));
+        state.budget.fuelPricePerGallon = state.units === "metric" ? price * LITERS_PER_GALLON : price;
+      }
+    }
+    if (id === "travelers") state.budget.travelers = valueNumber(input, state.budget.travelers);
+    if (id === "food-cost") state.budget.foodCost = input.value.trim() === "" ? 0 : valueNumber(input, state.budget.foodCost);
+    if (id === "lodging-cost") state.budget.lodgingCost = input.value.trim() === "" ? 0 : valueNumber(input, state.budget.lodgingCost);
+    if (id === "toll-cost") state.budget.tollCost = input.value.trim() === "" ? 0 : valueNumber(input, state.budget.tollCost);
+    if (id === "misc-cost") state.budget.miscellaneousCost = input.value.trim() === "" ? 0 : valueNumber(input, state.budget.miscellaneousCost);
+
+    const stopId = input.dataset.stopId || input.closest("[data-stop-id]")?.dataset.stopId;
+    const field = input.dataset.stopField;
+    if (stopId && field) {
+      const stop = state.stops.find((item) => item.id === stopId);
+      if (stop) {
+        if (field === "name") {
+          if (stop.name !== input.value) {
+            stop.name = input.value;
+            stop.address = input.value;
+            stop.lat = null;
+            stop.lon = null;
+            stop.geocodeStatus = "unavailable";
+            invalidateRoute();
+          }
+        } else if (field === "type") {
+          stop.type = input.value;
+        } else if (field === "durationMinutes") {
+          stop.durationMinutes = Math.max(0, valueNumber(input, stop.durationMinutes));
+        } else if (field === "fuelAdded") {
+          const value = Math.max(0, valueNumber(input, displayFuel(stop.fuelAddedGallons || 0)));
+          stop.fuelAddedGallons = state.units === "metric" ? value / LITERS_PER_GALLON : value;
+        }
+      }
+    }
+    markDirty();
+    updateAllComputed();
+  }
+
+  function invalidateRoute() {
+    if (state.route.status === "live" || state.route.status === "cached") state.route.status = "stale";
+    else if (state.route.status === "demo") state.route.status = "estimated";
+    state.route.provider = "Route changed — recalculate";
+    state.route.geometry = [];
+    state.route.legs = [];
+    routeAlternatives = [];
+  }
+
+  function clearValidation() {
+    $$('[aria-invalid="true"]').forEach((input) => input.removeAttribute("aria-invalid"));
+  }
+
+  function validateTrip() {
+    clearValidation();
+    const failures = [];
+    const required = [
+      [$("#origin-name"), "Enter a starting point."],
+      [$("#destination-name"), "Enter a destination."],
+      [$("#departure-time"), "Choose a departure date and time."]
+    ];
+    required.forEach(([input, message]) => {
+      if (!input.value.trim()) {
+        input.setAttribute("aria-invalid", "true");
+        failures.push(message);
+      }
+    });
+
+    const mpg = readFuelEconomy();
+    const tank = readFuelVolume($("#tank-capacity"));
+    const current = readFuelVolume($("#current-fuel"));
+    const reserve = readFuelVolume($("#fuel-reserve"));
+    if (!Number.isFinite(mpg) || mpg <= 0 || mpg > 100) {
+      $("#fuel-economy").setAttribute("aria-invalid", "true");
+      failures.push(`Fuel economy must be greater than 0 and no more than 100 ${displayEconomyUnit()}.`);
+    }
+    if (!Number.isFinite(tank) || tank <= 0 || tank > (state.units === "metric" ? 757 : 200)) {
+      $("#tank-capacity").setAttribute("aria-invalid", "true");
+      failures.push(`Tank capacity must be positive and no more than ${state.units === "metric" ? "757 L" : "200 gal"}.`);
+    }
+    if (!Number.isFinite(current) || current < 0 || current > tank) {
+      $("#current-fuel").setAttribute("aria-invalid", "true");
+      failures.push("Current fuel must be between zero and tank capacity.");
+    }
+    if (!Number.isFinite(reserve) || reserve < 0 || reserve > tank) {
+      $("#fuel-reserve").setAttribute("aria-invalid", "true");
+      failures.push("Reserve must be between zero and tank capacity.");
+    }
+    if (!Number.isInteger(Number($("#travelers").value)) || state.budget.travelers < 1 || state.budget.travelers > 100) {
+      $("#travelers").setAttribute("aria-invalid", "true");
+      failures.push("Travelers must be a whole number from 1 to 100.");
+    }
+    const costInputs = ["#fuel-price", "#food-cost", "#lodging-cost", "#toll-cost", "#misc-cost"];
+    costInputs.forEach((selector) => {
+      const input = $(selector);
+      if (input.value.trim() !== "" && (!Number.isFinite(Number(input.value)) || Number(input.value) < 0)) {
+        input.setAttribute("aria-invalid", "true");
+        failures.push("Costs and fuel price must be non-negative numbers.");
+      }
+    });
+    state.stops.forEach((stop) => {
+      if (!stop.name.trim() || !Number.isFinite(Number(stop.durationMinutes)) || Number(stop.durationMinutes) < 0 || Number(stop.durationMinutes) > 10080) {
+        failures.push("Each stop needs a location and a duration from 0 to 10,080 minutes.");
+      }
+    });
+    return failures;
+  }
+
+  function updateManualDistanceLabel() {
+    const unit = state.units === "metric" ? "km" : "mi";
+    $("#manual-distance-label").firstChild.textContent = `Distance (${unit})`;
+  }
+
+  function updateUnits(newUnits) {
+    if (newUnits === state.units) return;
+    const previous = state.units;
+    state.units = newUnits;
+    if (previous !== newUnits) {
+      markDirty("Units changed. Values are converted for display; your trip data is unchanged.");
+      syncFormFromState();
+      renderStops();
+      updateAllComputed();
+    }
+  }
+
+  function locationDialog(locations, query) {
+    return new Promise((resolve) => {
+      const dialog = $("#location-dialog");
+      const list = $("#location-options");
+      list.replaceChildren();
+      $("#location-dialog-prompt").textContent = `More than one place matches “${query}”. Choose the location you mean.`;
+      chosenLocationIndex = -1;
+      chooseLocationResolve = resolve;
+      locations.forEach((location, index) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "location-option";
+        button.dataset.locationIndex = String(index);
+        const title = document.createElement("strong");
+        title.textContent = location.name;
+        const detail = document.createElement("span");
+        detail.textContent = location.address;
+        button.dataset.lat = String(location.lat);
+        button.dataset.lon = String(location.lon);
+        button.append(title, detail);
+        button.addEventListener("click", () => {
+          chosenLocationIndex = index;
+          $$(".location-option").forEach((option) => option.classList.toggle("selected", option === button));
+          $("#confirm-location").disabled = false;
+        });
+        list.append(button);
+      });
+      $("#confirm-location").disabled = true;
+      dialog.showModal();
+    });
+  }
+
+  function closeLocationDialog(value) {
+    const dialog = $("#location-dialog");
+    if (dialog.open) dialog.close();
+    if (chooseLocationResolve) {
+      chooseLocationResolve(value);
+      chooseLocationResolve = null;
+    }
+  }
+
+  async function geocodeLocation(location) {
+    if (!location.name || !location.name.trim()) throw new Error("Enter a location before calculating the route.");
+    const now = Date.now();
+    const wait = Math.max(0, 1100 - (now - lastGeocodeAt));
+    if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+    lastGeocodeAt = Date.now();
+    const url = new URL("https://nominatim.openstreetmap.org/search");
+    url.searchParams.set("format", "jsonv2");
+    url.searchParams.set("limit", "5");
+    url.searchParams.set("q", location.name);
+    const response = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error(`Location search returned ${response.status}.`);
+    const results = await response.json();
+    if (!Array.isArray(results) || results.length === 0) throw new Error(`No match found for “${location.name}”.`);
+    const mapped = results.map((item) => ({
+      name: (item.name || item.display_name.split(",")[0] || location.name).trim(),
+      address: item.display_name,
+      lat: Number(item.lat),
+      lon: Number(item.lon),
+      geocodeStatus: "live"
+    }));
+    const selected = mapped.length > 1 ? await locationDialog(mapped, location.name) : mapped[0];
+    if (!selected) throw new Error("Location selection canceled.");
+    Object.assign(location, selected);
+    return location;
+  }
+
+  async function ensureLocation(location) {
+    if (hasCoordinates(location) && location.geocodeStatus !== "unavailable") return location;
+    return geocodeLocation(location);
+  }
+
+  function setLoading(button, loading, text) {
+    button.disabled = loading;
+    if (loading) {
+      button.dataset.originalText = button.innerHTML;
+      button.textContent = text;
+    } else if (button.dataset.originalText) {
+      button.innerHTML = button.dataset.originalText;
+      delete button.dataset.originalText;
+    }
+  }
+
+  async function calculateRoute() {
+    const button = $("#calculate-route");
+    const failures = validateTrip();
+    if (failures.length) {
+      showAlert(failures[0], "error");
+      const firstInvalid = $('[aria-invalid="true"]');
+      if (firstInvalid) firstInvalid.focus();
+      return;
+    }
+    if (state.origin.name.trim().toLowerCase() === state.destination.name.trim().toLowerCase()) {
+      state.destination.lat = state.origin.lat;
+      state.destination.lon = state.origin.lon;
+    }
+    setLoading(button, true, "Finding route…");
+    clearAlert();
+    try {
+      await ensureLocation(state.origin);
+      await ensureLocation(state.destination);
+      for (const stop of state.stops) {
+        await ensureLocation(stop);
+      }
+      const route = await requestDirections();
+      if (!route || !route.routes || !route.routes.length) throw new Error("The routing service did not return a route.");
+      routeAlternatives = route.routes.slice(0, 3).map((item) => convertOsrmRoute(item));
+      applyRouteAlternative(0);
+      state.route.status = "live";
+      state.route.provider = "OSRM demo routing";
+      state.route.retrievedAt = new Date().toISOString();
+      state.routePreference = "fastest";
+      dirty = true;
+      renderAll();
+      showAlert("Route calculated. Verify directions with a navigation service before driving.", "info");
+    } catch (error) {
+      const message = error && error.message ? error.message : "The route could not be calculated.";
+      showAlert(`${message} You can enter a manual distance and duration below.`, "error");
+      state.route.status = "unavailable";
+      state.route.provider = "OSRM / Nominatim";
+      renderRouteSummary();
+      renderMap(true);
+    } finally {
+      setLoading(button, false);
+    }
+  }
+
+  async function requestDirections() {
+    const points = [state.origin, ...state.stops, state.destination];
+    const coordinates = points.map((point) => `${point.lon},${point.lat}`).join(";");
+    const url = `https://router.project-osrm.org/route/v1/driving/${coordinates}?overview=full&geometries=geojson&alternatives=true&steps=false`;
+    const response = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error(`Routing service returned ${response.status}.`);
+    return response.json();
+  }
+
+  function convertOsrmRoute(osrmRoute) {
+    return {
+      distanceMiles: osrmRoute.distance * MILES_PER_KILOMETER / 1000,
+      durationSeconds: osrmRoute.duration,
+      geometry: (osrmRoute.geometry?.coordinates || []).map(([lon, lat]) => [lat, lon]),
+      legs: (osrmRoute.legs || []).map((leg) => ({
+        distanceMiles: leg.distance * MILES_PER_KILOMETER / 1000,
+        durationSeconds: leg.duration
+      }))
+    };
+  }
+
+  function applyRouteAlternative(index) {
+    const route = routeAlternatives[index];
+    if (!route) return;
+    state.route.distanceMiles = route.distanceMiles;
+    state.route.durationSeconds = route.durationSeconds;
+    state.route.geometry = route.geometry;
+    state.route.legs = route.legs;
+    state.route.alternatives = routeAlternatives.map(({ distanceMiles, durationSeconds }) => ({ distanceMiles, durationSeconds }));
+    state.route.alternativeIndex = index;
+    renderAll();
+  }
+
+  function selectAlternative(index) {
+    applyRouteAlternative(index);
+    state.route.status = "live";
+    state.route.retrievedAt = new Date().toISOString();
+    dirty = true;
+    showAlert(`Route option ${index + 1} selected. Dependent estimates were updated.`, "info");
+  }
+
+  function useManualRoute() {
+    const failures = validateTrip();
+    if (failures.length) {
+      showAlert(failures[0], "error");
+      return;
+    }
+    const rawDistance = Number($("#manual-distance").value);
+    const hours = Number($("#manual-duration").value);
+    if (!Number.isFinite(rawDistance) || rawDistance < 0 || !Number.isFinite(hours) || hours < 0) {
+      showAlert("Enter a non-negative distance and driving time.", "error");
+      return;
+    }
+    const miles = state.units === "metric" ? rawDistance * MILES_PER_KILOMETER : rawDistance;
+    state.route.distanceMiles = miles;
+    state.route.durationSeconds = hours * 3600;
+    state.route.status = "manual";
+    state.route.provider = "Manual entry";
+    state.route.retrievedAt = null;
+    state.route.geometry = [];
+    state.route.alternatives = [];
+    state.route.legs = [];
+    state.route.legs = routeLegs().map((leg) => ({ ...leg }));
+    routeAlternatives = [];
+    dirty = true;
+    renderAll();
+    showAlert("Manual route estimate applied. Distance and time are estimates, not live directions.", "info");
+  }
+
+  function makeMarkerIcon(kind, number) {
+    return L.divIcon({
+      className: "",
+      html: `<div class="map-pin ${kind}"><span>${escapeHTML(String(number))}</span></div>`,
+      iconSize: kind === "stop" ? [21, 21] : [25, 25],
+      iconAnchor: kind === "stop" ? [10, 20] : [12, 24]
+    });
+  }
+
+  function initMap() {
+    const mapElement = $("#map");
+    if (!window.L) {
+      renderSchematicMap();
+      return;
+    }
+    map = L.map(mapElement, { zoomControl: false, scrollWheelZoom: false, attributionControl: true });
+    L.control.zoom({ position: "topright" }).addTo(map);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      crossOrigin: true
+    }).addTo(map);
+    mapLayers = L.layerGroup().addTo(map);
+    map.setView([36.05, -120.55], 6);
+    map.on("focus", () => map.scrollWheelZoom.enable());
+    map.on("blur", () => map.scrollWheelZoom.disable());
+    setTimeout(() => map.invalidateSize(), 100);
+    renderMap(true);
+  }
+
+  function renderMap(fit) {
+    if (!window.L || !map || !mapLayers) {
+      renderSchematicMap();
+      return;
+    }
+    mapLayers.clearLayers();
+    const points = [state.origin, ...state.stops, state.destination];
+    const routeCoords = state.route.geometry && state.route.geometry.length > 1
+      ? state.route.geometry
+      : points.every(hasCoordinates)
+        ? points.map((point) => [Number(point.lat), Number(point.lon)])
+        : [];
+    if (routeCoords.length > 1) {
+      L.polyline(routeCoords, { color: "#3d7552", weight: 5, opacity: 0.88, lineCap: "round" }).addTo(mapLayers);
+      L.polyline(routeCoords, { color: "#fffefa", weight: 1.5, opacity: 0.8, dashArray: "2 8" }).addTo(mapLayers);
+    }
+    points.forEach((point, index) => {
+      if (!hasCoordinates(point)) return;
+      const kind = index === 0 ? "start" : index === points.length - 1 ? "end" : "stop";
+      const marker = L.marker([point.lat, point.lon], { icon: makeMarkerIcon(kind, kind === "stop" ? index : kind === "start" ? "A" : "B") });
+      const tooltip = document.createElement("span");
+      tooltip.textContent = point.name || "Trip location";
+      marker.bindTooltip(tooltip, { direction: "top", offset: [0, -14] });
+      marker.addTo(mapLayers);
+    });
+    const valid = points.filter(hasCoordinates).map((point) => [Number(point.lat), Number(point.lon)]);
+    if (valid.length > 1 && (fit || !map._wayfarerFitted)) {
+      map.fitBounds(L.latLngBounds(valid), { padding: [35, 35], maxZoom: 9 });
+      map._wayfarerFitted = true;
+    }
+    setTimeout(() => map.invalidateSize(), 0);
+  }
+
+  function renderSchematicMap() {
+    const element = $("#map");
+    const points = [state.origin, ...state.stops, state.destination];
+    const stopPoints = points.slice(1, -1);
+    const labels = points.map((point, index) => {
+      const x = 70 + index * (860 / Math.max(1, points.length - 1));
+      const y = index % 2 === 0 ? 170 : 115;
+      return { x, y, label: point.name || (index === 0 ? "Start" : "Stop") };
+    });
+    const polyline = labels.map((point) => `${point.x},${point.y}`).join(" ");
+    const circles = labels.map((point, index) => `<circle cx="${point.x}" cy="${point.y}" r="${index === 0 || index === labels.length - 1 ? 10 : 7}" fill="${index === 0 ? "#4f825d" : index === labels.length - 1 ? "#c9755b" : "#bd9354"}" stroke="#fffefa" stroke-width="4"/><text x="${point.x}" y="${point.y + 31}" text-anchor="middle" class="schematic-label">${escapeHTML(point.label.slice(0, 26))}</text>`).join("");
+    element.innerHTML = `<div class="schematic-map"><svg viewBox="0 0 1000 280" role="img" aria-label="Schematic route from ${escapeHTML(state.origin.name)} to ${escapeHTML(state.destination.name)}"><path d="M0 50 C220 85 310 15 520 45 S810 100 1000 30" fill="none" stroke="#d7ddcb" stroke-width="24"/><path d="M0 220 C230 170 370 250 610 210 S850 175 1000 236" fill="none" stroke="#d7ddcb" stroke-width="18"/><path d="M0 135 C150 115 220 165 330 138 S520 90 640 130 S850 180 1000 120" fill="none" stroke="#fffefa" stroke-width="13"/><polyline points="${polyline}" fill="none" stroke="#447c55" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><polyline points="${polyline}" fill="none" stroke="#fffefa" stroke-width="2" stroke-dasharray="2 10"/>${circles}<text x="20" y="24" class="schematic-subtitle">SCHEMATIC ROUTE · BASE MAP OFFLINE</text></svg></div>`;
+  }
+
+  function escapeHTML(value) {
+    return String(value).replace(/[&<>"']/g, (character) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    })[character]);
+  }
+
+  function handleStopAction(button) {
+    const row = button.closest("[data-stop-id]");
+    const index = state.stops.findIndex((stop) => stop.id === row.dataset.stopId);
+    if (index < 0) return;
+    const action = button.dataset.stopAction;
+    if (action === "remove") {
+      state.stops.splice(index, 1);
+    } else if (action === "up" && index > 0) {
+      [state.stops[index - 1], state.stops[index]] = [state.stops[index], state.stops[index - 1]];
+    } else if (action === "down" && index < state.stops.length - 1) {
+      [state.stops[index + 1], state.stops[index]] = [state.stops[index], state.stops[index + 1]];
+    }
+    invalidateRoute();
+    dirty = true;
+    renderStops();
+    updateAllComputed();
+    showAlert("Stop order changed. Recalculate the route to refresh directions.", "info");
+  }
+
+  function addStop(name, type, duration) {
+    state.stops.push({
+      id: makeId(),
+      name,
+      address: name,
+      lat: null,
+      lon: null,
+      geocodeStatus: "unavailable",
+      type,
+      durationMinutes: duration,
+      isWaypoint: true,
+      isOvernight: type === "overnight",
+      fuelAddedGallons: 0,
+      lodgingCost: 0,
+      notes: ""
+    });
+    invalidateRoute();
+    dirty = true;
+    renderStops();
+    updateAllComputed();
+    $("#add-stop-form").hidden = true;
+    $("#new-stop-name").value = "";
+    showAlert("Stop added. Recalculate the route to include it in directions.", "info");
+  }
+
+  function getSavedTrips() {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) throw new Error("Saved trip data is not a list.");
+      if (parsed.some((trip) => !isTripShape(trip))) {
+        showAlert("Some saved trips are malformed or use an unsupported version. Valid trips remain available.", "error");
+      }
+      return parsed.filter(isTripShape);
+    } catch (error) {
+      showAlert(`Saved trips could not be read: ${error.message}`, "error");
+      return [];
+    }
+  }
+
+  function isTripShape(trip) {
+    return trip && trip.schemaVersion === CURRENT_SCHEMA && typeof trip.id === "string" &&
+      trip.origin && typeof trip.origin.name === "string" &&
+      trip.destination && typeof trip.destination.name === "string" &&
+      trip.route && Array.isArray(trip.stops) && trip.vehicle && trip.budget &&
+      Array.isArray(trip.packingItems);
+  }
+
+  function saveTrip() {
+    const failures = validateTrip();
+    if (failures.length) {
+      showAlert(failures[0], "error");
+      return;
+    }
+    state.updatedAt = new Date().toISOString();
+    state.schemaVersion = CURRENT_SCHEMA;
+    const index = savedTrips.findIndex((trip) => trip.id === state.id);
+    if (index >= 0) savedTrips[index] = structuredClone(state);
+    else savedTrips.push(structuredClone(state));
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(savedTrips));
+      dirty = false;
+      renderSavedTrips();
+      $("#saved-trips").value = state.id;
+      showAlert(`“${state.name || "Untitled trip"}” saved in this browser.`, "info");
+    } catch (error) {
+      showAlert(`Trip could not be saved in this browser: ${error.message}. Export a JSON copy to keep it.`, "error");
+    }
+  }
+
+  function loadTrip(id) {
+    const trip = savedTrips.find((item) => item.id === id);
+    if (!trip) return;
+    if (dirty && !window.confirm("Discard your unsaved changes and open this saved trip?")) {
+      $("#saved-trips").value = state.id;
+      return;
+    }
+    state = structuredClone(trip);
+    dirty = false;
+    routeAlternatives = [];
+    clearAlert();
+    renderAll();
+    showAlert(`Opened “${state.name || "Untitled trip"}”.`, "info");
+  }
+
+  function deleteTrip() {
+    const index = savedTrips.findIndex((trip) => trip.id === state.id);
+    if (index < 0) {
+      showAlert("Save this trip before deleting it from saved trips.", "error");
+      return;
+    }
+    if (!window.confirm(`Delete “${savedTrips[index].name || "Untitled trip"}” from this browser?`)) return;
+    savedTrips.splice(index, 1);
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(savedTrips));
+      state = createDemoTrip();
+      dirty = false;
+      routeAlternatives = [];
+      clearAlert();
+      renderAll();
+      showAlert("Saved trip deleted. The sample preview is open.", "info");
+    } catch (error) {
+      showAlert(`Trip could not be deleted: ${error.message}`, "error");
+    }
+  }
+
+  function exportTrip() {
+    const payload = {
+      ...structuredClone(state),
+      exportedAt: new Date().toISOString(),
+      exportNotice: "Estimates are for planning only; verify route details with a navigation provider before driving."
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${(state.name || "road-trip").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "road-trip"}.json`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    showAlert("Trip plan exported as JSON. Estimate and provider status are included.", "info");
+  }
+
+  async function importTrip(file) {
+    if (!file) return;
+    try {
+      const raw = await file.text();
+      if (raw.length > 2_000_000) throw new Error("The file is larger than 2 MB.");
+      const trip = JSON.parse(raw);
+      if (!isTripShape(trip)) throw new Error("This file is malformed or uses an unsupported trip schema.");
+      if (!window.confirm(`Import “${trip.name || "Untitled trip"}” and replace the current plan?`)) return;
+      delete trip.exportedAt;
+      delete trip.exportNotice;
+      state = trip;
+      state.id = makeId();
+      dirty = true;
+      routeAlternatives = [];
+      renderAll();
+      showAlert("Trip imported. Save it to keep it in this browser.", "info");
+    } catch (error) {
+      showAlert(`Could not import trip: ${error.message}`, "error");
+    } finally {
+      $("#import-file").value = "";
+    }
+  }
+
+  function clearLocalData() {
+    if (!window.confirm("Clear all saved Wayfarer trips from this browser? This cannot be undone.")) return;
+    try {
+      localStorage.removeItem(STORE_KEY);
+      savedTrips = [];
+      state = createDemoTrip();
+      dirty = false;
+      routeAlternatives = [];
+      renderAll();
+      showAlert("All saved trip data was cleared from this browser.", "info");
+    } catch (error) {
+      showAlert(`Local trip data could not be cleared: ${error.message}`, "error");
+    }
+  }
+
+  function changeTravelers(amount) {
+    const next = Math.min(100, Math.max(1, Number(state.budget.travelers) + amount));
+    state.budget.travelers = next;
+    $("#travelers").value = String(next);
+    markDirty();
+    updateAllComputed();
+  }
+
+  function handleInput(event) {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement || input instanceof HTMLSelectElement)) return;
+    if (input.id === "unit-system") {
+      updateUnits(input.value);
+      return;
+    }
+    if (input.matches("[data-packing-id]")) {
+      const item = state.packingItems.find((packing) => packing.id === input.dataset.packingId);
+      if (item) {
+        item.checked = input.checked;
+        input.closest(".packing-item").classList.toggle("checked", input.checked);
+        markDirty();
+      }
+      return;
+    }
+    const editableFieldIds = new Set([
+      "trip-name", "origin-name", "destination-name", "departure-time",
+      "route-preference", "max-driving", "vehicle-name", "fuel-economy",
+      "minimum-break",
+      "tank-capacity", "current-fuel", "fuel-reserve", "fuel-price",
+      "travelers", "food-cost", "lodging-cost", "toll-cost", "misc-cost"
+    ]);
+    if (!editableFieldIds.has(input.id) && !input.matches("[data-stop-field]")) return;
+    updateStateFromInput(input);
+  }
+
+  function setupEvents() {
+    document.addEventListener("input", handleInput);
+    document.addEventListener("change", (event) => {
+      if (event.target.matches("[data-stop-field]")) {
+        updateStateFromInput(event.target);
+        if (event.target.dataset.stopField === "type") {
+          renderStops();
+          renderMap(false);
+        }
+      }
+    });
+
+    $("#calculate-route").addEventListener("click", calculateRoute);
+    $("#use-manual-route").addEventListener("click", useManualRoute);
+    $("#swap-locations").addEventListener("click", () => {
+      const oldOrigin = state.origin;
+      state.origin = state.destination;
+      state.destination = oldOrigin;
+      state.origin.id = "origin";
+      state.destination.id = "destination";
+      invalidateRoute();
+      dirty = true;
+      renderAll();
+      showAlert("Starting point and destination swapped. Recalculate to refresh route directions.", "info");
+    });
+    $("#add-stop").addEventListener("click", () => {
+      $("#add-stop-form").hidden = false;
+      $("#new-stop-name").focus();
+    });
+    $("#cancel-add-stop").addEventListener("click", () => {
+      $("#add-stop-form").hidden = true;
+    });
+    $("#add-stop-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const name = $("#new-stop-name").value.trim();
+      const duration = Number($("#new-stop-duration").value);
+      if (!name || !Number.isFinite(duration) || duration < 0 || duration > 10080) {
+        showAlert("Enter a stop location and duration from 0 to 10,080 minutes.", "error");
+        return;
+      }
+      addStop(name, $("#new-stop-type").value, duration);
+    });
+    $("#stop-list").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-stop-action]");
+      if (button) handleStopAction(button);
+    });
+    $("#stop-list").addEventListener("change", (event) => {
+      if (event.target.matches("[data-stop-field]")) {
+        updateStateFromInput(event.target);
+        if (event.target.dataset.stopField === "type") renderStops();
+      }
+    });
+    $("#packing-list").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-remove-packing]");
+      if (!button) return;
+      state.packingItems = state.packingItems.filter((item) => item.id !== button.dataset.removePacking);
+      renderPacking();
+      markDirty();
+    });
+    $("#add-packing-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const input = $("#new-packing-item");
+      const name = input.value.trim();
+      if (!name) return;
+      if (state.packingItems.some((item) => item.name.toLowerCase() === name.toLowerCase())) {
+        showAlert("That item is already on the packing list.", "error");
+        return;
+      }
+      state.packingItems.push({ id: makeId(), name, checked: false, isCustom: true });
+      input.value = "";
+      renderPacking();
+      markDirty();
+    });
+    $("#reset-packing").addEventListener("click", () => {
+      state.packingItems.forEach((item) => { item.checked = false; });
+      renderPacking();
+      markDirty("Packing checklist reset. Custom items were kept.");
+    });
+    $("#saved-trips").addEventListener("change", (event) => {
+      if (event.target.value) loadTrip(event.target.value);
+    });
+    $("#save-trip").addEventListener("click", saveTrip);
+    $("#delete-trip").addEventListener("click", deleteTrip);
+    $("#export-trip").addEventListener("click", exportTrip);
+    $("#import-trip").addEventListener("click", () => $("#import-file").click());
+    $("#import-file").addEventListener("change", (event) => importTrip(event.target.files[0]));
+    $("#clear-data").addEventListener("click", clearLocalData);
+    $$("[data-traveler-step]").forEach((button) => {
+      button.addEventListener("click", () => changeTravelers(Number(button.dataset.travelerStep)));
+    });
+
+    $("#confirm-location").addEventListener("click", () => {
+      const selectedButton = $$(".location-option").find((button) => button.classList.contains("selected"));
+      if (!selectedButton) return;
+      const data = selectedButton.dataset.locationIndex;
+      const selected = Number(data);
+      const locations = Array.from($("#location-options").children).map((button) => ({
+        name: button.querySelector("strong").textContent,
+        address: button.querySelector("span").textContent,
+        lat: Number(button.dataset.lat),
+        lon: Number(button.dataset.lon),
+        geocodeStatus: "live"
+      }));
+      closeLocationDialog(locations[selected]);
+    });
+    $("#cancel-location").addEventListener("click", () => closeLocationDialog(null));
+    $("#location-dialog").addEventListener("cancel", (event) => {
+      event.preventDefault();
+      closeLocationDialog(null);
+    });
+    $("#location-options").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-location-index]");
+      if (!button) return;
+      const index = Number(button.dataset.locationIndex);
+      chosenLocationIndex = index;
+      $$(".location-option").forEach((option) => option.classList.toggle("selected", option === button));
+      $("#confirm-location").disabled = false;
+    });
+    $("#unit-system").addEventListener("change", (event) => updateUnits(event.target.value));
+    document.addEventListener("change", (event) => {
+      if (event.target.matches("[data-packing-id]")) handleInput(event);
+    });
+    window.addEventListener("beforeunload", (event) => {
+      if (!dirty) return;
+      event.preventDefault();
+      event.returnValue = "";
+    });
+  }
+
+  function setupNavigation() {
+    $$(".nav-link").forEach((link) => {
+      link.addEventListener("click", () => {
+        $$(".nav-link").forEach((item) => item.classList.toggle("active", item === link));
+      });
+    });
+  }
+
+  function initialize() {
+    savedTrips = getSavedTrips();
+    setupEvents();
+    setupNavigation();
+    initMap();
+    renderAll();
+  }
+
+  initialize();
+})();
