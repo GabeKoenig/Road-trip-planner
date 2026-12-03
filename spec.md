@@ -106,13 +106,13 @@ When geocoding returns multiple matches, the user must choose a match rather tha
 
 ### 5.2 Vehicle and Fuel
 
-- Vehicle name or description.
-- Fuel economy in MPG or L/100 km.
-- Tank capacity in gallons or liters.
+- Exact U.S. vehicle selection by model year, make, model, and EPA engine/transmission option, for model years 2000 onward.
+- EPA combined fuel economy in MPG or L/100 km, populated from the selected FuelEconomy.gov vehicle record. The selected vehicle record and EPA source are retained with the trip.
+- Tank capacity in gallons or liters, entered or confirmed by the user because the EPA vehicle data service does not provide tank capacity.
 - Current fuel level in gallons/liters or percent.
-- Desired reserve in gallons/liters or percent.
+- Desired trip-planning reserve in gallons/liters or percent. This is a user-set buffer, not a claimed factory reserve; vehicles generally do not have a separate, standardized reserve tank or published reserve quantity.
 
-The UI must clearly label the selected unit and reject a reserve greater than tank capacity or a current fuel level greater than tank capacity.
+The UI must clearly label the selected unit and distinguish EPA-provided values from user-entered values. It must reject a reserve greater than tank capacity or a current fuel level greater than tank capacity. If vehicle lookup is unavailable or has no matching EPA option, the user may enter fuel economy manually; the app must not claim that a manual tank capacity or reserve came from the selected vehicle.
 
 The required MVP calculations are fuel-based road-trip estimates. Electric vehicle-specific calculations are out of scope.
 
@@ -222,10 +222,12 @@ RouteLeg
 Vehicle
 - name
 - fuelEconomy
+- selected EPA vehicle record (year, make, model, engine/transmission option, record ID, fuel type, source, retrieval time)
 - tankCapacity
 - currentFuel
 - reserveFuel
 - fuelUnit
+- tank capacity and reserve are user-provided; reserve is a trip-planning buffer
 
 Stop
 - id
@@ -629,6 +631,11 @@ Tests must run at 320 px, 768 px, 1024 px, and 1440 px viewport widths, in the l
 
 | What to test | What should happen | How we know it worked |
 |---|---|---|
+| Select a supported model year, make, model, and engine/transmission option | The exact EPA record and combined MPG populate; its ID, selection, and source are retained | Displayed MPG matches the selected FuelEconomy.gov record and the selected option is identified |
+| Change the selected vehicle after loading its EPA data | The EPA MPG is cleared until a new option is selected; tank capacity, current fuel, trip reserve, and fuel price are cleared to prevent carrying over another vehicle's values | No prior vehicle's data remains attached to the new selection |
+| Select an electric-only, hydrogen, missing-MPG, or unmatched option | The unsupported/missing record is not presented as a supported gasoline MPG estimate | A clear status is shown and the user can enter manual fuel economy |
+| EPA lookup fails or has no result | Trip planning remains available, an error/retry is shown, and fuel economy can be entered manually | Simulate offline/API failure; no false EPA match is saved |
+| Confirm tank capacity and set a trip reserve | Capacity stays user-entered and reserve is labeled as a user-set planning buffer | UI and saved/exported trip do not claim tank or reserve values came from EPA |
 | Full, half, empty, reserve-exact, and below-reserve tank levels | Range and remaining-fuel states calculate correctly | UI and unit-test values match the formulas in Section 7.2 |
 | MPGs of 1 and 100 | Extreme values work or receive a documented validation error | Unit fixtures complete without division or overflow failures |
 | Tank capacities of 1 and 200 gallons | Valid boundaries work and units remain consistent | Range, fuel, and displayed labels match conversion fixtures |
