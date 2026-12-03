@@ -24,3 +24,24 @@
 
 **Summary of response:** Recorded that the user will push the local branch manually; did not retry the failed push.
 **Files changed:** `prompt-logs/OwenAlvord.md`
+
+## 2026-12-03 15:30 (local time)
+**Prompt:**
+> Don't change any code, I just want you to check to see if all of these requirements have been done
+>
+> ## What Your Project Must Include
+>
+> - **A working app,** built as the web app or desktop app your spec describes.
+> - **Substance:** The app must do real work for its users, such as calculating, simulating, mapping, scheduling, tracking, or managing something. A page that only shows fixed information is not enough.
+> - **A final spec** (`spec.md`) updated to match what you actually built, including the Validation plan section from Part 1.
+> - **Documentation:** A `README.md` at the top of the repository with:
+> - What the app does and who it is for
+> - How to use it, with at least two screenshots
+> - How to run it: the GitHub Pages address, or the packages to install and the command to start it
+> - A report of how each team member contributed
+> - Links to any outside resources and data sources you used
+> - **Prompt logs** (`prompt-logs/`), one per team member, kept by the agent throughout the project
+> - **A GitHub repository** containing all of the above, with every team member added as a collaborator
+
+**Summary of response:** Audited the app, spec, README, screenshots, prompt logs, and GitHub repository. Found that the app and documentation are present, but noted a stale spec requirement and that collaborator membership could not be verified without GitHub authentication.
+**Files changed:** `prompt-logs/OwenAlvord.md`
