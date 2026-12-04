@@ -59,3 +59,10 @@
 
 **Summary of response:** Integrated the EPA-backed year/make/model/engine selector with the incoming route-stop and duration-unit changes. Verified live EPA selection, fuel calculations, unit conversion, clearing stale vehicle values, unsupported hydrogen handling, and lookup-error/manual-entry fallback in the browser.
 **Files changed:** `app.js`, `index.html`, `spec.md`, `styles.css`, `prompt-logs/gabekoenig.md`
+
+## 2026-12-03 15:14 (local time)
+**Prompt:**
+> can you fix the route where it show going on roads and not in fields
+
+**Summary of response:** Removed the straight-line map fallback so a route is drawn only when the routing provider returns road geometry; expanded map fitting to include the full road path and added a regression check to the spec.
+**Files changed:** `app.js`, `spec.md`, `prompt-logs/gabekoenig.md`

@@ -612,6 +612,7 @@ Tests must run at 320 px, 768 px, 1024 px, and 1440 px viewport widths, in the l
 | What to test | What should happen | How we know it worked |
 |---|---|---|
 | Enter a valid origin and destination | A route is calculated and the distance, duration, and map route are shown with provider and retrieval status | The displayed route matches a fixed provider fixture and clearly identifies provider-derived data |
+| Preview, manual route, or provider failure without road geometry | The map does not draw a straight line between locations as if it were a road route | Only provider-returned road geometry is drawn; location markers remain visible |
 | Search a calculated route for each place category and radius | Matching OpenStreetMap results appear in a list and on the map | Fixture results match category/radius; each pin opens the correct named place |
 | Filter route-side results by a business name or brand | Only matching loaded results remain visible | Search for a known fixture brand and verify unrelated places are hidden |
 | Search while route coordinates are missing or stale | Search is blocked with an instruction to calculate the route | No Overpass request is sent and the user’s trip data remains unchanged |

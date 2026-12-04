@@ -1352,6 +1352,7 @@
       showAlert(`${message} You can enter a manual distance and duration below.`, "error");
       state.route.status = "unavailable";
       state.route.provider = "OSRM / Nominatim";
+      state.route.geometry = [];
       clearNearbyPlaces("Route unavailable. Search again after calculating a route.");
       renderRouteSummary();
       renderMap(true);
@@ -1472,11 +1473,9 @@
     placeLayers.clearLayers();
     detourLayers.clearLayers();
     const points = [state.origin, ...state.stops, state.destination];
-    const routeCoords = state.route.geometry && state.route.geometry.length > 1
+    const routeCoords = Array.isArray(state.route.geometry) && state.route.geometry.length > 1
       ? state.route.geometry
-      : points.every(hasCoordinates)
-        ? points.map((point) => [Number(point.lat), Number(point.lon)])
-        : [];
+      : [];
     if (routeCoords.length > 1) {
       L.polyline(routeCoords, { color: "#3d7552", weight: 5, opacity: 0.88, lineCap: "round" }).addTo(mapLayers);
       L.polyline(routeCoords, { color: "#fffefa", weight: 1.5, opacity: 0.8, dashArray: "2 8" }).addTo(mapLayers);
@@ -1511,8 +1510,9 @@
       }).addTo(detourLayers);
     }
     const valid = points.filter(hasCoordinates).map((point) => [Number(point.lat), Number(point.lon)]);
-    if (valid.length > 1 && (fit || !map._wayfarerFitted)) {
-      map.fitBounds(L.latLngBounds(valid), { padding: [35, 35], maxZoom: 9 });
+    const fitCoords = routeCoords.length > 1 ? routeCoords : valid;
+    if (fitCoords.length > 1 && (fit || !map._wayfarerFitted)) {
+      map.fitBounds(L.latLngBounds(fitCoords), { padding: [35, 35], maxZoom: 9 });
       map._wayfarerFitted = true;
     }
     setTimeout(() => map.invalidateSize(), 0);
