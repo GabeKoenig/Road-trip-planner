@@ -180,3 +180,12 @@
 
 **Summary of response:** Investigated current availability from the browser: Overpass services were inconsistent or unavailable while Photon responded successfully to a probe, confirming that public-provider availability and route-corridor matches vary. Also found the local preview server had been stopped after validation and the likely GitHub Pages URL returns 404.
 **Files changed:** `prompt-logs/gabekoenig.md`
+
+## 2026-12-08 11:07 (local time)
+**Prompt:**
+> why do I get this error?
+>
+> Could not search for places: OpenStreetMap search failed: Some public place-search services failed, while the available service returned no places. OpenStreetMap Overpass API: signal timed out | OpenStreetMap France: Failed to fetch | VK Maps Overpass API: HTTP 504: 504 Gateway Time-out 504 Gateway Time-out nginx. Photon search failed: Photon search failed: signal timed out
+
+**Summary of response:** Explained that the error means the public search providers timed out, failed to connect, or returned no matching data. The app tried its Overpass fallbacks and Photon, but none supplied a place result for this search; this is consistent with unstable public-service availability.
+**Files changed:** `prompt-logs/gabekoenig.md`
