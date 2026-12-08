@@ -73,3 +73,10 @@
 
 **Summary of response:** Recorded the recent map tile provider fix and nearby-place Overpass failover in Gabe Koenig’s individual prompt log.
 **Files changed:** `prompt-logs/gabekoenig.md`
+
+## 2026-12-07 23:55 (local time)
+**Prompt:**
+> why isnt that login working?
+
+**Summary of response:** Explained that GitHub rejected the HTTPS Git credential as an invalid username or token, distinguished Git credentials from website login, and suggested signing back into the correct GitHub account or refreshing the saved credential.
+**Files changed:** `prompt-logs/gabekoenig.md`
