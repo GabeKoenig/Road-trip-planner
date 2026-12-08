@@ -159,3 +159,10 @@
 
 **Summary of response:** Added VK Maps as a no-key Overpass fallback after the existing instances, documented the provider and route-query disclosure, and added a fixture validation case. The fixture returns an in-corridor Costco result after earlier providers fail; a live probe of VK Maps returned HTTP 504, so live availability remains unconfirmed.
 **Files changed:** `app.js`, `README.md`, `spec.md`, `prompt-logs/gabekoenig.md`
+
+## 2026-12-08 01:49 (local time)
+**Prompt:**
+> Could not search for places: OpenStreetMap search failed: Some public place-search services failed, while the available service returned no places. OpenStreetMap Overpass API: HTTP 502: # 502 Gateway Timeout This Overpass API server is currently at capacity. All query workers are busy and the request queue is full. ## What to do Retry your request using exponentia | OpenStreetMap France: Failed to fetch. Photon search failed: Photon search failed: Failed to fetch
+
+**Summary of response:** Rechecked the fallback after the same error reappeared. The live VK Maps endpoint also returned HTTP 504, so public-provider availability remains the blocker; another deployment/provider decision is needed for reliable live search.
+**Files changed:** `prompt-logs/gabekoenig.md`
