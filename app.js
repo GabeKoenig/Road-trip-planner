@@ -79,6 +79,14 @@
       durationMinutes: 60,
       durationUnit: "hours",
       filters: ["[tourism~\"^(attraction|museum|viewpoint|zoo|theme_park)$\"]"]
+    },
+    businesses: {
+      label: "Businesses",
+      marker: "B",
+      stopType: "custom",
+      durationMinutes: 30,
+      durationUnit: "minutes",
+      filters: []
     }
   };
   const $ = (selector) => document.querySelector(selector);
@@ -93,6 +101,7 @@
   let detourLayers = null;
   let nearbyPlaces = [];
   let placeResultsCategory = null;
+  let placeResultsQuery = "";
   let placeResultsRadius = null;
   let placeSearchStatus = "Search near your planned route to see nearby options and map pins.";
   let selectedPlaceCategory = "fuel";
@@ -1494,8 +1503,12 @@
       marker.addTo(mapLayers);
     });
     visibleNearbyPlaces().forEach((place) => {
-      const marker = L.marker([place.lat, place.lon], {
-        icon: makePlaceMarkerIcon(place.category)
+      const marker = L.circleMarker([place.lat, place.lon], {
+        radius: 6,
+        color: "#fff",
+        weight: 2,
+        fillColor: place.category === "businesses" ? "#b97145" : "#477b54",
+        fillOpacity: 1
       });
       marker._wayfarerPlaceId = place.id;
       marker.bindPopup(createPlacePopup(place), { maxWidth: 250 });
@@ -1520,17 +1533,6 @@
       map._wayfarerFitted = true;
     }
     setTimeout(() => map.invalidateSize(), 0);
-  }
-
-  function makePlaceMarkerIcon(category) {
-    const config = PLACE_CATEGORIES[category];
-    return L.divIcon({
-      className: "",
-      html: `<div class="map-place-pin ${escapeHTML(category)}"><span>${escapeHTML(config ? config.marker : "•")}</span></div>`,
-      iconSize: [26, 28],
-      iconAnchor: [13, 26],
-      popupAnchor: [0, -24]
-    });
   }
 
   function getRoutePolyline() {
@@ -1583,8 +1585,17 @@
   }
 
   function buildOverpassQuery(routeSamples, radiusMeters, category) {
-    const filters = PLACE_CATEGORIES[category].filters;
     const coordinates = routeSamples.map(([lat, lon]) => `,${lat.toFixed(5)},${lon.toFixed(5)}`).join("");
+    const searchText = $("#place-query").value.trim().replace(/[\u0000-\u001f]/g, "").slice(0, 80);
+    let filters;
+    if (searchText) {
+      const escapedRegex = searchText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const escapedQuery = escapedRegex.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      filters = ["name", "brand", "operator"].map((key) => `[${key}~"${escapedQuery}",i]`);
+    } else {
+      filters = PLACE_CATEGORIES[category].filters;
+    }
+    if (!filters.length) throw new Error("Choose a place category or enter a name to search.");
     const clauses = filters.map((filter) => `  nwr(around:${radiusMeters}${coordinates})${filter};`);
     return `[out:json][timeout:25];\n(\n${clauses.join("\n")}\n);\nout center tags;`;
   }
@@ -1630,11 +1641,17 @@
   function nearestRoutePoint(location, routePoints) {
     let nearest = null;
     let nearestMiles = Infinity;
+    let distanceAlongRoute = 0;
+    let nearestDistanceAlongRoute = 0;
     const latScale = 69.1;
     const lonScale = latScale * Math.cos(location.lat * Math.PI / 180);
     for (let index = 1; index < routePoints.length; index += 1) {
       const start = routePoints[index - 1];
       const end = routePoints[index];
+      const segmentMiles = haversineMiles(
+        { lat: start[0], lon: start[1] },
+        { lat: end[0], lon: end[1] }
+      );
       const startX = (start[1] - location.lon) * lonScale;
       const startY = (start[0] - location.lat) * latScale;
       const endX = (end[1] - location.lon) * lonScale;
@@ -1651,12 +1668,47 @@
       if (miles < nearestMiles) {
         nearest = candidate;
         nearestMiles = miles;
+        nearestDistanceAlongRoute = distanceAlongRoute + segmentMiles * ratio;
       }
+      distanceAlongRoute += segmentMiles;
     }
-    return nearest ? { point: nearest, distanceMiles: nearestMiles } : null;
+    return nearest ? {
+      point: nearest,
+      distanceMiles: nearestMiles,
+      distanceAlongRouteMiles: nearestDistanceAlongRoute
+    } : null;
   }
 
-  function parseNearbyPlaces(elements, category, routePoints, radiusMiles) {
+  function getPlaceCategory(tags, fallback) {
+    if (tags.amenity === "fuel") return "fuel";
+    if (tags.amenity === "fast_food") return "fastfood";
+    if (tags.amenity === "restaurant" || tags.amenity === "cafe") return "restaurants";
+    if (/^(hotel|motel|hostel|guest_house)$/.test(tags.tourism || "")) return "hotels";
+    if (/^(services|rest_area)$/.test(tags.highway || "")) return "restareas";
+    if (/^(attraction|museum|viewpoint|zoo|theme_park)$/.test(tags.tourism || "")) return "attractions";
+    if (tags.name || tags.brand || tags.operator) return "businesses";
+    return fallback;
+  }
+
+  function getDistanceFromLastFuelStop(routeDistanceMiles, routePoints) {
+    let lastStopDistance = 0;
+    let lastStopName = state.origin.name || "Beginning of the drive";
+    for (const stop of state.stops) {
+      if (stop.type !== "fuel" || !hasCoordinates(stop)) continue;
+      const routePosition = nearestRoutePoint(stop, routePoints);
+      if (routePosition && routePosition.distanceAlongRouteMiles <= routeDistanceMiles &&
+          routePosition.distanceAlongRouteMiles >= lastStopDistance) {
+        lastStopDistance = routePosition.distanceAlongRouteMiles;
+        lastStopName = stop.name || "Last fuel stop";
+      }
+    }
+    return {
+      distanceMiles: Math.max(0, routeDistanceMiles - lastStopDistance),
+      fromName: lastStopName
+    };
+  }
+
+  function parseNearbyPlaces(elements, category, routePoints, radiusMiles, searchText) {
     const places = new Map();
     elements.forEach((element) => {
       const tags = element.tags || {};
@@ -1666,6 +1718,8 @@
       const nearest = nearestRoutePoint({ lat, lon }, routePoints);
       if (!nearest || nearest.distanceMiles > radiusMiles + 0.2) return;
       const name = tags.name || tags.brand || tags.operator || `${PLACE_CATEGORIES[category].label} (unnamed)`;
+      if (searchText && !`${name} ${tags.brand || ""} ${tags.operator || ""}`
+        .toLocaleLowerCase().includes(searchText.toLocaleLowerCase())) return;
       const addressParts = [
         [tags["addr:housenumber"], tags["addr:street"]].filter(Boolean).join(" "),
         tags["addr:city"],
@@ -1676,14 +1730,16 @@
         places.set(id, {
           id,
           name,
-          category,
+          category: getPlaceCategory(tags, category),
           lat,
           lon,
           address: addressParts.join(", "),
           brand: tags.brand || "",
           operator: tags.operator || "",
           routeAnchor: nearest.point,
-          offRouteMiles: nearest.distanceMiles
+          offRouteMiles: nearest.distanceMiles,
+          distanceAlongRouteMiles: nearest.distanceAlongRouteMiles,
+          ...getDistanceFromLastFuelStop(nearest.distanceAlongRouteMiles, routePoints)
         });
       }
     });
@@ -1704,9 +1760,11 @@
       const queryText = buildOverpassQuery(samples, Math.round(radiusMiles * 1609.344), category);
       const result = await fetchNearbyPlaces(queryText);
       if (token !== placeSearchToken) return;
-      const allPlaces = parseNearbyPlaces(result.elements, category, samples, radiusMiles);
+      const searchText = $("#place-query").value.trim().replace(/[\u0000-\u001f]/g, "").slice(0, 80);
+      const allPlaces = parseNearbyPlaces(result.elements, category, routePoints, radiusMiles, searchText);
       nearbyPlaces = allPlaces.slice(0, MAX_NEARBY_PLACES);
       placeResultsCategory = category;
+      placeResultsQuery = searchText;
       placeResultsRadius = radiusMiles;
       placeSearchStatus = nearbyPlaces.length
         ? allPlaces.length > MAX_NEARBY_PLACES
@@ -1749,7 +1807,9 @@
       resultLabel.textContent = "";
       return;
     }
-    resultLabel.textContent = `${PLACE_CATEGORIES[placeResultsCategory].label} · within ${formatDistance(placeResultsRadius)} of the route`;
+    resultLabel.textContent = placeResultsQuery
+      ? `Matches for "${placeResultsQuery}" · within ${formatDistance(placeResultsRadius)} of the route`
+      : `${PLACE_CATEGORIES[placeResultsCategory].label} · within ${formatDistance(placeResultsRadius)} of the route`;
     const visible = visibleNearbyPlaces();
     if (!visible.length) {
       const empty = document.createElement("p");
@@ -1770,7 +1830,8 @@
       const detail = document.createElement("div");
       detail.className = "place-result-detail";
       detail.textContent = [place.brand && place.brand !== place.name ? place.brand : "", place.address,
-        `${formatDistance(place.offRouteMiles)} from route`].filter(Boolean).join(" · ");
+        `${formatDistance(place.offRouteMiles)} from route`,
+        `${formatDistance(place.distanceMiles)} along route from ${place.fromName}`].filter(Boolean).join(" · ");
       copy.append(name, detail);
       if (place.detour) {
         const detour = document.createElement("div");
@@ -1817,6 +1878,9 @@
     const detail = document.createElement("span");
     detail.className = "place-popup-detail";
     detail.textContent = [PLACE_CATEGORIES[place.category].label, place.address].filter(Boolean).join(" · ");
+    const progress = document.createElement("span");
+    progress.className = "place-popup-progress";
+    progress.textContent = `${formatDistance(place.distanceMiles)} along route from ${place.fromName}`;
     const status = document.createElement("span");
     status.className = "place-popup-status";
     status.setAttribute("role", "status");
@@ -1826,7 +1890,7 @@
     add.textContent = "Add stop";
     add.hidden = true;
     add.addEventListener("click", () => prepareStopFromPlace(place));
-    popup.append(title, detail, status, add);
+    popup.append(title, detail, progress, status, add);
     updatePlacePopup(popup, place);
     return popup;
   }
@@ -1957,6 +2021,7 @@
     placeSearchToken += 1;
     nearbyPlaces = [];
     placeResultsCategory = null;
+    placeResultsQuery = "";
     placeResultsRadius = null;
     selectedPlaceId = null;
     selectedDetour = null;

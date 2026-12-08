@@ -198,6 +198,7 @@ h2 { margin: 0; color: #283a30; font-family: "Playfair Display", Georgia, serif;
 .map-place-pin.restaurants { background: #bd8a39; }
 .map-place-pin.hotels { background: #7568a5; }
 .map-place-pin.restareas { background: #5d8a82; }
+.place-popup-progress { display: block; margin-top: 5px; color: #527059; font-size: 11px; }
 .map-place-pin.attractions { background: #b35e61; }
 .place-popup { min-width: 190px; color: #425348; font-family: "DM Sans", sans-serif; }
 .place-popup strong { display: block; font-size: 11px; }

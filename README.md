@@ -7,7 +7,7 @@ The app starts with a sample San Francisco–Los Angeles trip so you can explore
 ## How to use it
 
 1. Review the sample route, or enter an origin and destination and select **Calculate route**. Choose a departure time and route preference; unsupported preferences are marked unavailable.
-2. Search near the route for gas stations, fast food, restaurants and cafes, hotels, rest areas, or attractions. Filter results by name or brand, select a result to inspect its map pin and round-trip detour estimate, and explicitly add it as a stop if you want it in your itinerary.
+2. Search near the route for gas stations, fast food, restaurants and cafes, hotels, rest areas, or attractions. Enter a business name such as **Costco** to search OpenStreetMap names, brands, and operators across place types in the selected corridor. Search results appear as clickable map dots and show how far along the route they are from the preceding planned fuel stop, or from the trip origin if there is none. Select a result to inspect its round-trip detour estimate, and explicitly add it as a stop if you want it in your itinerary.
 3. Add, edit, or reorder stops. Enter each stop duration in minutes or hours. The timeline updates with estimated arrival times and break reminders.
 4. Choose an exact vehicle using the model-year, make, model, and EPA engine/transmission selectors to load EPA combined fuel economy. Enter or confirm the tank capacity, current fuel, and trip-planning reserve; tank capacity and reserve are user-provided, not EPA data.
 5. Review the fuel range and trip budget, set traveler and expense details, and update the packing checklist.

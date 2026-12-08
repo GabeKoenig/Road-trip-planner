@@ -87,3 +87,19 @@
 
 **Summary of response:** Checked the remote main branch and local status. The latest local commits, including the map and nearby-place fixes, are still not pushed.
 **Files changed:** `prompt-logs/gabekoenig.md`
+
+## 2026-12-08 00:18 (local time)
+**Prompt:**
+> Ok now the "places near your route find a stop" section doesnt show that error but it doesnt pull up anything when I search. It says "No places were found in this route corridor. Try a wider search corridor or another category."
+>
+> When I search "Costco" in there, I want it to show the costcos that are in the specified search corridor. I want little dots on the map to show up where they are and if I click on them they say how far they are from the last place a gas station stop added. if there isnt one added, tell how far it is from the beginning of the drive.
+
+**Summary of response:** Implemented name/brand/operator place searching across business types, clickable map dots, and route-distance reporting from the preceding planned fuel stop or trip origin. Updated the app documentation and validation plan.
+**Files changed:** `app.js`, `index.html`, `styles.css`, `README.md`, `spec.md`, `prompt-logs/gabekoenig.md`
+
+## 2026-12-08 00:22 (local time)
+**Prompt:**
+> this prompt should go into gabekoenig
+
+**Summary of response:** Added the place-search request and its correction to Gabe Koenig’s individual prompt log.
+**Files changed:** `prompt-logs/gabekoenig.md`
