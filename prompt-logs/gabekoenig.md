@@ -66,3 +66,10 @@
 
 **Summary of response:** Removed the straight-line map fallback so a route is drawn only when the routing provider returns road geometry; expanded map fitting to include the full road path and added a regression check to the spec.
 **Files changed:** `app.js`, `spec.md`, `prompt-logs/gabekoenig.md`
+
+## 2026-12-07 23:49 (local time)
+**Prompt:**
+> log these changes on gabekoenig account
+
+**Summary of response:** Recorded the recent map tile provider fix and nearby-place Overpass failover in Gabe Koenig’s individual prompt log.
+**Files changed:** `prompt-logs/gabekoenig.md`
