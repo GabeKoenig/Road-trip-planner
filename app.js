@@ -10,11 +10,12 @@
   const MAX_NEARBY_PLACES = 100;
   const EPA_VEHICLE_API = "https://www.fueleconomy.gov/ws/rest/vehicle";
   const PHOTON_ENDPOINT = "https://photon.komoot.io/api/";
+  const RETRYABLE_OVERPASS_STATUS_CODES = new Set([429, 502, 503, 504]);
   const OVERPASS_ENDPOINTS = [
-    { name: "OpenStreetMap Overpass API", url: "https://overpass-api.de/api/interpreter" },
+    { name: "OpenStreetMap Overpass API", url: "https://overpass-api.de/api/interpreter", retryDelaysMs: [1000, 2000] },
     { name: "OpenStreetMap France", url: "https://overpass.openstreetmap.fr/api/interpreter" },
     { name: "OpenStreetMap Switzerland", url: "https://overpass.osm.ch/api/interpreter" },
-    { name: "VK Maps Overpass API", url: "https://maps.vk.com/osm/tools/overpass/api/interpreter" }
+    { name: "VK Maps Overpass API", url: "https://maps.vk.com/osm/tools/overpass/api/interpreter", retryDelaysMs: [1000] }
   ];
   const MIN_VEHICLE_YEAR = 2000;
   const DEFAULT_PACKING = [
@@ -1614,16 +1615,24 @@
     let emptyResult = null;
     for (const endpoint of OVERPASS_ENDPOINTS) {
       try {
-        const response = await fetch(endpoint.url, {
-          method: "POST",
-          headers: {
-            Accept: "application/json",
-            "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"
-          },
-          body: new URLSearchParams({ data: queryText }),
-          signal: AbortSignal.timeout(35000)
-        });
-        const body = await response.text();
+        const retryDelays = endpoint.retryDelaysMs || [];
+        let response;
+        let body;
+        for (let attempt = 0; ; attempt += 1) {
+          response = await fetch(endpoint.url, {
+            method: "POST",
+            headers: {
+              Accept: "application/json",
+              "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"
+            },
+            body: new URLSearchParams({ data: queryText }),
+            signal: AbortSignal.timeout(35000)
+          });
+          body = await response.text();
+          if (response.ok || attempt >= retryDelays.length ||
+              !RETRYABLE_OVERPASS_STATUS_CODES.has(response.status)) break;
+          await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+        }
         const detail = body.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 180);
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}${detail ? `: ${detail}` : ""}`);
@@ -1689,10 +1698,18 @@
         limit: "50",
         lang: "en"
       });
-      const response = await fetch(`${PHOTON_ENDPOINT}?${params}`, {
+      const request = () => fetch(`${PHOTON_ENDPOINT}?${params}`, {
         headers: { Accept: "application/json" },
         signal: AbortSignal.timeout(15000)
       });
+      let response;
+      try {
+        response = await request();
+      } catch (error) {
+        if (!(error instanceof TypeError) && error?.name !== "TimeoutError") throw error;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        response = await request();
+      }
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       let result;
       try {

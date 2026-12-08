@@ -166,3 +166,10 @@
 
 **Summary of response:** Rechecked the fallback after the same error reappeared. The live VK Maps endpoint also returned HTTP 504, so public-provider availability remains the blocker; another deployment/provider decision is needed for reliable live search.
 **Files changed:** `prompt-logs/gabekoenig.md`
+
+## 2026-12-08 01:53 (local time)
+**Prompt:**
+> public
+
+**Summary of response:** Kept the no-key public-provider setup and added bounded exponential-backoff retries for transient Overpass capacity responses plus one retry for Photon connection/timeouts. Browser fixtures verified recovery after temporary failures, map results, and visible errors with previous results preserved when providers remain unavailable.
+**Files changed:** `app.js`, `README.md`, `spec.md`, `prompt-logs/gabekoenig.md`
