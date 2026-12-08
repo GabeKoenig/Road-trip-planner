@@ -59,3 +59,12 @@
 
 **Summary of response:** Replaced OpenStreetMap's blocked public tile endpoint with Esri's verified public World Street Map service, added required source attribution, and updated the README and spec provider notes.
 **Files changed:** `app.js`, `index.html`, `styles.css`, `README.md`, `spec.md`, `prompt-logs/OwenAlvord.md`
+
+## 2026-12-07 23:38 (local time)
+**Prompt:**
+> any time I search in the "places near your route find a stop section" I get this error
+>
+> Could not search for places: OpenStreetMap search returned an error response instead of place data. Try again later.
+
+**Summary of response:** Traced the error to the Kumi Overpass instance returning an HTML database error. Added failover between two responsive public Overpass instances, clearer provider errors, and updated the README, specification, and validation case.
+**Files changed:** `app.js`, `README.md`, `spec.md`, `prompt-logs/OwenAlvord.md`

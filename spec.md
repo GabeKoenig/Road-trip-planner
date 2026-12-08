@@ -424,7 +424,7 @@ If a provider times out or is unavailable:
 - Mark arrival and fuel calculations that depend on unavailable data as estimated or unavailable.
 - Preserve prior place results where possible and show a clear retry/error state. Never show a detour time or distance unless a routing response supplies it.
 
-Nearby place search uses the public OpenStreetMap Overpass API and detour estimates use the public OSRM demo service. Place queries send sampled route coordinates, the chosen category, and search radius to Overpass; detour requests send route and place coordinates to OSRM. Search results may be incomplete, unverified, or rate-limited. The app must disclose these limitations and must not imply that a business is open, available, or recommended.
+Nearby place search uses public OpenStreetMap Overpass API instances in France and Switzerland, with the second instance tried if the first fails. Detour estimates use the public OSRM demo service. Place queries send sampled route coordinates, the chosen category, and search radius to Overpass; detour requests send route and place coordinates to OSRM. Search results may be incomplete, unverified, or rate-limited. The app must disclose these limitations and must not imply that a business is open, available, or recommended.
 
 ## 9. Outputs
 
@@ -750,6 +750,7 @@ Pass evidence is a unit-test assertion or manual calculation showing every resul
 | Add a place after estimating its detour | The add-stop form uses its name, coordinates, suggested type, and editable duration; the main route is marked stale until recalculated | Recalculate and verify the stop is included at the correct coordinates and duration |
 | Select a place whose routing request fails or has no route | No time or distance is invented; the error is visible and the user may still add it without an estimate | Simulate timeout, HTTP error, malformed JSON, and `NoRoute`; no estimate appears |
 | Overpass returns no results, rate-limits, times out, or returns malformed data | A clear status appears, existing trip fields remain, and retry is available | Simulate empty results, HTTP 429/5xx, timeout, and malformed payload; verify no crash or data loss |
+| The primary Overpass instance returns HTML, invalid JSON, or an HTTP/network error | The alternate public instance is tried; if both fail, the user sees each provider failure and can retry | Fixture the first instance to fail and the second to return results; then fail both and verify a useful error with prior results preserved |
 | Search a route with missing coordinates, a stale route, or a very long geometry | Search is blocked when locations are invalid/stale and remains responsive for valid long routes | Verify no request for invalid routes; assert the route is sampled and the browser remains responsive |
 | Return a place name containing HTML/script-like text | The name is displayed as text and never executes | Inject `<img onerror=...>` in the fixture; no script runs and the map/list remain usable |
 | Switch units after loading nearby places | Distances and search-radius labels use the selected unit without changing stored route coordinates | Compare miles/km display conversions and check the same places remain selected |

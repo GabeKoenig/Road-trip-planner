@@ -9,6 +9,10 @@
   const LITERS_PER_100KM_TO_MPG = 235.214583;
   const MAX_NEARBY_PLACES = 100;
   const EPA_VEHICLE_API = "https://www.fueleconomy.gov/ws/rest/vehicle";
+  const OVERPASS_ENDPOINTS = [
+    { name: "OpenStreetMap France", url: "https://overpass.openstreetmap.fr/api/interpreter" },
+    { name: "OpenStreetMap Switzerland", url: "https://overpass.osm.ch/api/interpreter" }
+  ];
   const MIN_VEHICLE_YEAR = 2000;
   const DEFAULT_PACKING = [
     "Driver's license",
@@ -1585,6 +1589,44 @@
     return `[out:json][timeout:25];\n(\n${clauses.join("\n")}\n);\nout center tags;`;
   }
 
+  async function fetchNearbyPlaces(queryText) {
+    const failures = [];
+    for (const endpoint of OVERPASS_ENDPOINTS) {
+      try {
+        const response = await fetch(endpoint.url, {
+          method: "POST",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"
+          },
+          body: new URLSearchParams({ data: queryText }),
+          signal: AbortSignal.timeout(35000)
+        });
+        const body = await response.text();
+        const detail = body.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 180);
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}${detail ? `: ${detail}` : ""}`);
+        }
+        if (!(response.headers.get("content-type") || "").toLowerCase().includes("json")) {
+          throw new Error(`returned non-JSON data${detail ? `: ${detail}` : ""}`);
+        }
+        let result;
+        try {
+          result = JSON.parse(body);
+        } catch {
+          throw new Error("returned malformed JSON.");
+        }
+        if (!Array.isArray(result.elements) || result.remark) {
+          throw new Error(result.remark || "returned incomplete place data.");
+        }
+        return result;
+      } catch (error) {
+        failures.push(`${endpoint.name}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    throw new Error(`All public place-search services failed. ${failures.join(" | ")}`);
+  }
+
   function nearestRoutePoint(location, routePoints) {
     let nearest = null;
     let nearestMiles = Infinity;
@@ -1660,23 +1702,7 @@
       const routePoints = getRoutePolyline();
       const samples = sampleRoutePolyline(routePoints, radiusMiles);
       const queryText = buildOverpassQuery(samples, Math.round(radiusMiles * 1609.344), category);
-      const response = await fetch("https://overpass.kumi.systems/api/interpreter", {
-        method: "POST",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"
-        },
-        body: new URLSearchParams({ data: queryText }),
-        signal: AbortSignal.timeout(35000)
-      });
-      if (!response.ok) throw new Error(`OpenStreetMap search returned ${response.status}.`);
-      if (!(response.headers.get("content-type") || "").toLowerCase().includes("json")) {
-        throw new Error("OpenStreetMap search returned an error response instead of place data. Try again later.");
-      }
-      const result = await response.json();
-      if (!Array.isArray(result.elements) || result.remark) {
-        throw new Error("The place search returned an incomplete response.");
-      }
+      const result = await fetchNearbyPlaces(queryText);
       if (token !== placeSearchToken) return;
       const allPlaces = parseNearbyPlaces(result.elements, category, samples, radiusMiles);
       nearbyPlaces = allPlaces.slice(0, MAX_NEARBY_PLACES);
