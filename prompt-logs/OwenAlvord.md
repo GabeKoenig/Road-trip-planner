@@ -52,3 +52,10 @@
 
 **Summary of response:** Checked the public GitHub repository and project for a published GitHub Pages app URL. No Pages URL was configured, so provided the repository link and the local preview URL.
 **Files changed:** `prompt-logs/OwenAlvord.md`
+
+## 2026-12-07 23:24 (local time)
+**Prompt:**
+> [Screenshot 2026-12-07 at 11.23.22 PM.png](file:///var/folders/ny/686zyvfd1z5f53lym2grnb4m0000gn/T/TemporaryItems/NSIRD_screencaptureui_AWWWjJ/Screenshot%202026-12-07%20at%2011.23.22%E2%80%AFPM.png) The website when loaded in a browser doesnt show the map. but when its loaded in vscode it does. why does this happen? please fix it
+
+**Summary of response:** Replaced OpenStreetMap's blocked public tile endpoint with Esri's verified public World Street Map service, added required source attribution, and updated the README and spec provider notes.
+**Files changed:** `app.js`, `index.html`, `styles.css`, `README.md`, `spec.md`, `prompt-logs/OwenAlvord.md`

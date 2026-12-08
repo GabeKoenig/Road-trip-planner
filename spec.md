@@ -403,6 +403,7 @@ The UI must show provider name and retrieval time for external route data. Stale
 
 The provider selection and configuration must be documented in README-level setup instructions:
 
+- Basemap tiles use Esri's public World Street Map ArcGIS service, with its source attribution visible on the map. Tile availability depends on the provider and an internet connection.
 - Routing/geocoding provider.
 - API key handling.
 - HTTPS requirement.

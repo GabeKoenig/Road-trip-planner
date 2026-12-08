@@ -1449,9 +1449,9 @@
     }
     map = L.map(mapElement, { zoomControl: false, scrollWheelZoom: false, attributionControl: true });
     L.control.zoom({ position: "topright" }).addTo(map);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
       maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      attribution: 'Sources: Esri, HERE, Garmin, USGS, Intermap, INCREMENT P, NRCan, Esri Japan, METI, Esri China (Hong Kong), Esri Korea, Esri (Thailand), NGCC, &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, and the GIS User Community | <a href="https://goto.arcgisonline.com/maps/World_Street_Map">Esri World Street Map terms</a>',
       crossOrigin: true
     }).addTo(map);
     mapLayers = L.layerGroup().addTo(map);
