@@ -199,13 +199,13 @@
       },
       stops: [{
         id: makeId(),
-        name: "Kettleman City, CA",
-        address: "Kettleman City, California",
-        lat: 36.0083,
-        lon: -119.9629,
-        geocodeStatus: "demo",
-        type: "fuel",
-        durationMinutes: 30,
+        name: "",
+        address: "",
+        lat: null,
+        lon: null,
+        geocodeStatus: "unavailable",
+        type: "rest",
+        durationMinutes: 15,
         durationUnit: "minutes",
         isWaypoint: true,
         isOvernight: false,
@@ -671,6 +671,7 @@
       name.className = "stop-name";
       name.value = stop.name;
       name.maxLength = 100;
+      name.placeholder = "Enter a stop location";
       name.setAttribute("aria-label", `Stop ${index + 1} location`);
       name.dataset.stopField = "name";
       const sub = document.createElement("div");

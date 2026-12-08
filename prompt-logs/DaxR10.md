@@ -44,3 +44,9 @@
 
 **Summary of response:** Added a “No limit” option for Max driving stretch and disabled stretch warnings and the minimum-break control when no limit is selected.
 **Files changed:** index.html, app.js, styles.css, prompt-logs/DaxR10.md
+## 2026-12-08 12:34 (MST)
+**Prompt:**
+> also, under "stops along the way" can leave an empty tab for the use to fill in. instead of having kettleman city as the settled option that needs to be changed?
+
+**Summary of response:** Replacing the prefilled Kettleman City stop with an editable blank stop entry in the demo state, so users can enter their own location.
+**Files changed:** app.js, prompt-logs/DaxR10.md
