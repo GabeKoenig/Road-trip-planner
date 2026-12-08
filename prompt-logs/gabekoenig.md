@@ -173,3 +173,10 @@
 
 **Summary of response:** Kept the no-key public-provider setup and added bounded exponential-backoff retries for transient Overpass capacity responses plus one retry for Photon connection/timeouts. Browser fixtures verified recovery after temporary failures, map results, and visible errors with previous results preserved when providers remain unavailable.
 **Files changed:** `app.js`, `README.md`, `spec.md`, `prompt-logs/gabekoenig.md`
+
+## 2026-12-08 02:00 (local time)
+**Prompt:**
+> it worked before at least a little bit why isnt it working now?
+
+**Summary of response:** Investigated current availability from the browser: Overpass services were inconsistent or unavailable while Photon responded successfully to a probe, confirming that public-provider availability and route-corridor matches vary. Also found the local preview server had been stopped after validation and the likely GitHub Pages URL returns 404.
+**Files changed:** `prompt-logs/gabekoenig.md`
