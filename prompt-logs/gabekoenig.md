@@ -117,3 +117,10 @@
 
 **Summary of response:** Clarified that the earlier Owen log edit remains uncommitted and was left unchanged.
 **Files changed:** `prompt-logs/gabekoenig.md`
+
+## 2026-12-08 00:50 (local time)
+**Prompt:**
+> did you fix the problem with the search corridor?
+
+**Summary of response:** Explained that business-name searching, map dots, and route-distance reporting passed fixture checks, but live California results remain unconfirmed because the public Overpass services were unavailable or returned no local data.
+**Files changed:** `prompt-logs/gabekoenig.md`
