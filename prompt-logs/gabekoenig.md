@@ -103,3 +103,10 @@
 
 **Summary of response:** Added the place-search request and its correction to Gabe Koenig’s individual prompt log.
 **Files changed:** `prompt-logs/gabekoenig.md`
+
+## 2026-12-08 00:46 (local time)
+**Prompt:**
+> dont make that change to owens prompt log
+
+**Summary of response:** Confirmed that I will not make further changes to Owen’s prompt log.
+**Files changed:** `prompt-logs/gabekoenig.md`
