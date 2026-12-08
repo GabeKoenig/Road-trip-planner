@@ -9,6 +9,7 @@
   const LITERS_PER_100KM_TO_MPG = 235.214583;
   const MAX_NEARBY_PLACES = 100;
   const EPA_VEHICLE_API = "https://www.fueleconomy.gov/ws/rest/vehicle";
+  const PHOTON_ENDPOINT = "https://photon.komoot.io/api/";
   const OVERPASS_ENDPOINTS = [
     { name: "OpenStreetMap Overpass API", url: "https://overpass-api.de/api/interpreter" },
     { name: "OpenStreetMap France", url: "https://overpass.openstreetmap.fr/api/interpreter" },
@@ -1585,14 +1586,20 @@
     return sampled;
   }
 
-  function buildOverpassQuery(routeSamples, radiusMeters, category) {
+  function getPlaceSearchTerms(searchText) {
+    const normalized = searchText.toLocaleLowerCase();
+    return normalized === "maverick" ? ["maverick", "maverik"] : [normalized];
+  }
+
+  function buildOverpassQuery(routeSamples, radiusMeters, category, searchText) {
     const coordinates = routeSamples.map(([lat, lon]) => `,${lat.toFixed(5)},${lon.toFixed(5)}`).join("");
-    const searchText = $("#place-query").value.trim().replace(/[\u0000-\u001f]/g, "").slice(0, 80);
     let filters;
     if (searchText) {
-      const escapedRegex = searchText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const escapedQuery = escapedRegex.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-      filters = ["name", "brand", "operator"].map((key) => `[${key}~"${escapedQuery}",i]`);
+      const escapedQueries = getPlaceSearchTerms(searchText).map((term) => {
+        const escapedRegex = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        return escapedRegex.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      });
+      filters = ["name", "brand", "operator"].map((key) => `[${key}~"(${escapedQueries.join("|")})",i]`);
     } else {
       filters = PLACE_CATEGORIES[category].filters;
     }
@@ -1603,6 +1610,7 @@
 
   async function fetchNearbyPlaces(queryText) {
     const failures = [];
+    let emptyResult = null;
     for (const endpoint of OVERPASS_ENDPOINTS) {
       try {
         const response = await fetch(endpoint.url, {
@@ -1631,12 +1639,96 @@
         if (!Array.isArray(result.elements) || result.remark) {
           throw new Error(result.remark || "returned incomplete place data.");
         }
-        return result;
+        if (result.elements.length) return result;
+        emptyResult = result;
       } catch (error) {
         failures.push(`${endpoint.name}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
+    if (emptyResult && !failures.length) return emptyResult;
+    if (emptyResult) {
+      throw new Error(`Some public place-search services failed, while the available service returned no places. ${failures.join(" | ")}`);
+    }
     throw new Error(`All public place-search services failed. ${failures.join(" | ")}`);
+  }
+
+  function getPhotonSearchRegions(routeSamples, radiusMiles) {
+    const regionCount = Math.min(8, Math.max(1, Math.ceil((routeSamples.length - 1) / 8)));
+    const latitudeBuffer = (radiusMiles + 1) / 69.1;
+    return Array.from({ length: regionCount }, (_, index) => {
+      const start = Math.floor(index * (routeSamples.length - 1) / regionCount);
+      const end = Math.floor((index + 1) * (routeSamples.length - 1) / regionCount);
+      const points = routeSamples.slice(start, end + 1);
+      const latitudes = points.map(([lat]) => lat);
+      const longitudes = points.map(([, lon]) => lon);
+      const minLat = Math.min(...latitudes);
+      const maxLat = Math.max(...latitudes);
+      const middleLat = (minLat + maxLat) / 2;
+      const longitudeBuffer = (radiusMiles + 1) /
+        Math.max(0.1, 69.1 * Math.cos(middleLat * Math.PI / 180));
+      const minLon = Math.min(...longitudes) - longitudeBuffer;
+      const maxLon = Math.max(...longitudes) + longitudeBuffer;
+      return [
+        Math.max(-180, minLon),
+        Math.max(-90, minLat - latitudeBuffer),
+        Math.min(180, maxLon),
+        Math.min(90, maxLat + latitudeBuffer)
+      ].join(",");
+    });
+  }
+
+  async function fetchPhotonPlaces(searchText, routeSamples, radiusMiles) {
+    const terms = getPlaceSearchTerms(searchText);
+    const regions = getPhotonSearchRegions(routeSamples, radiusMiles);
+    const requests = regions.flatMap((bbox) => terms.map(async (term) => {
+      const params = new URLSearchParams({
+        q: term,
+        bbox,
+        limit: "20",
+        lang: "en"
+      });
+      const response = await fetch(`${PHOTON_ENDPOINT}?${params}`, {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(15000)
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      let result;
+      try {
+        result = await response.json();
+      } catch {
+        throw new Error("returned malformed JSON.");
+      }
+      if (!Array.isArray(result.features)) throw new Error("returned incomplete place data.");
+      return result.features.map((feature) => {
+        const properties = feature.properties || {};
+        const coordinates = feature.geometry?.coordinates || [];
+        const lat = Number(coordinates[1]);
+        const lon = Number(coordinates[0]);
+        const tags = {};
+        if (properties.osm_key && properties.osm_value) tags[properties.osm_key] = properties.osm_value;
+        if (properties.name) tags.name = properties.name;
+        if (properties.brand || properties.extra?.brand) tags.brand = properties.brand || properties.extra.brand;
+        if (properties.operator || properties.extra?.operator) tags.operator = properties.operator || properties.extra.operator;
+        if (properties.housenumber) tags["addr:housenumber"] = properties.housenumber;
+        if (properties.street) tags["addr:street"] = properties.street;
+        if (properties.city) tags["addr:city"] = properties.city;
+        if (properties.state) tags["addr:state"] = properties.state;
+        const type = { N: "node", W: "way", R: "relation" }[properties.osm_type] || "node";
+        const id = properties.osm_id ?? `photon-${lat.toFixed(5)}-${lon.toFixed(5)}`;
+        return { type, id, lat, lon, tags };
+      });
+    }));
+    const results = await Promise.allSettled(requests);
+    const elements = [];
+    const failures = [];
+    results.forEach((result) => {
+      if (result.status === "fulfilled") elements.push(...result.value);
+      else failures.push(result.reason instanceof Error ? result.reason.message : String(result.reason));
+    });
+    if (!elements.length && failures.length) {
+      throw new Error(`Photon search failed: ${failures.join(" | ")}`);
+    }
+    return elements;
   }
 
   function nearestRoutePoint(location, routePoints) {
@@ -1719,8 +1811,8 @@
       const nearest = nearestRoutePoint({ lat, lon }, routePoints);
       if (!nearest || nearest.distanceMiles > radiusMiles + 0.2) return;
       const name = tags.name || tags.brand || tags.operator || `${PLACE_CATEGORIES[category].label} (unnamed)`;
-      if (searchText && !`${name} ${tags.brand || ""} ${tags.operator || ""}`
-        .toLocaleLowerCase().includes(searchText.toLocaleLowerCase())) return;
+      const searchableText = `${name} ${tags.brand || ""} ${tags.operator || ""}`.toLocaleLowerCase();
+      if (searchText && !getPlaceSearchTerms(searchText).some((term) => searchableText.includes(term))) return;
       const addressParts = [
         [tags["addr:housenumber"], tags["addr:street"]].filter(Boolean).join(" "),
         tags["addr:city"],
@@ -1751,18 +1843,48 @@
     const button = $("#find-places");
     const category = selectedPlaceCategory;
     const radiusMiles = Number($("#place-radius").value);
+    const searchText = $("#place-query").value.trim().replace(/[\u0000-\u001f]/g, "").slice(0, 80);
     const token = ++placeSearchToken;
+    let usedPhotonFallback = false;
     setLoading(button, true, "Searching…");
     placeSearchStatus = `Searching for ${PLACE_CATEGORIES[category].label.toLowerCase()} within ${formatDistance(radiusMiles)} of the route.`;
     renderPlacesList();
     try {
       const routePoints = getRoutePolyline();
       const samples = sampleRoutePolyline(routePoints, radiusMiles);
-      const queryText = buildOverpassQuery(samples, Math.round(radiusMiles * 1609.344), category);
-      const result = await fetchNearbyPlaces(queryText);
+      const queryText = buildOverpassQuery(samples, Math.round(radiusMiles * 1609.344), category, searchText);
+      let overpassResult = null;
+      let overpassError = null;
+      try {
+        overpassResult = await fetchNearbyPlaces(queryText);
+      } catch (error) {
+        overpassError = error;
+      }
       if (token !== placeSearchToken) return;
-      const searchText = $("#place-query").value.trim().replace(/[\u0000-\u001f]/g, "").slice(0, 80);
-      const allPlaces = parseNearbyPlaces(result.elements, category, routePoints, radiusMiles, searchText);
+      let allPlaces = overpassResult
+        ? parseNearbyPlaces(overpassResult.elements, category, routePoints, radiusMiles, searchText)
+        : [];
+      let photonError = null;
+      if (searchText && !allPlaces.length) {
+        try {
+          const photonElements = await fetchPhotonPlaces(searchText, samples, radiusMiles);
+          if (token !== placeSearchToken) return;
+          allPlaces = parseNearbyPlaces(photonElements, category, routePoints, radiusMiles, searchText);
+          usedPhotonFallback = allPlaces.length > 0;
+        } catch (error) {
+          photonError = error;
+        }
+      }
+      if (!searchText && overpassError) throw overpassError;
+      if (searchText && !allPlaces.length) {
+        if (overpassError) {
+          const photonFailure = photonError
+            ? ` Photon search failed: ${photonError.message}`
+            : " Photon search returned no matching places.";
+          throw new Error(`OpenStreetMap search failed: ${overpassError.message}.${photonFailure}`);
+        }
+        if (photonError) throw photonError;
+      }
       nearbyPlaces = allPlaces.slice(0, MAX_NEARBY_PLACES);
       placeResultsCategory = category;
       placeResultsQuery = searchText;
@@ -1776,6 +1898,7 @@
       if (state.route.status !== "live" || !state.route.geometry?.length) {
         placeSearchStatus += " The search follows a straight-line estimate between trip locations, not live road geometry.";
       }
+      if (usedPhotonFallback) placeSearchStatus += " Results provided through Photon.";
       renderPlacesList();
       renderMap(false);
     } catch (error) {
@@ -1792,8 +1915,9 @@
 
   function visibleNearbyPlaces() {
     const query = $("#place-query").value.trim().toLocaleLowerCase();
+    const searchTerms = getPlaceSearchTerms(query);
     return nearbyPlaces.filter((place) => !query ||
-      `${place.name} ${place.brand} ${place.operator}`.toLocaleLowerCase().includes(query));
+      searchTerms.some((term) => `${place.name} ${place.brand} ${place.operator}`.toLocaleLowerCase().includes(term)));
   }
 
   function renderPlacesList() {

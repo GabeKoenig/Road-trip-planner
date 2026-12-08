@@ -124,3 +124,15 @@
 
 **Summary of response:** Explained that business-name searching, map dots, and route-distance reporting passed fixture checks, but live California results remain unconfirmed because the public Overpass services were unavailable or returned no local data.
 **Files changed:** `prompt-logs/gabekoenig.md`
+
+## 2026-12-08 01:04 (local time)
+**Prompt:**
+> It still gives me this message when I search for those "places near your route"
+>
+> No places were found in this route corridor. Try a wider search corridor or another category.
+>
+> Matches for "maverick" · within 10 mi of the route
+> No matching places are available.
+
+**Summary of response:** Added Photon as a bounded route-search fallback after Overpass returns no usable matches, with support for Maverick and Maverik spellings. Updated the README and spec; fixture tests verified in-corridor filtering, map dots, and route-distance reporting.
+**Files changed:** `app.js`, `README.md`, `spec.md`, `prompt-logs/gabekoenig.md`
