@@ -10,6 +10,8 @@
   const MAX_NEARBY_PLACES = 100;
   const EPA_VEHICLE_API = "https://www.fueleconomy.gov/ws/rest/vehicle";
   const PHOTON_ENDPOINT = "https://photon.komoot.io/api/";
+  const GEOAPIFY_ENDPOINT = "https://api.geoapify.com/v2/places";
+  const GEOAPIFY_API_KEY_STORAGE = "wayfarer.geoapify.apiKey.v1";
   const RETRYABLE_OVERPASS_STATUS_CODES = new Set([429, 502, 503, 504]);
   const OVERPASS_ENDPOINTS = [
     { name: "OpenStreetMap Overpass API", url: "https://overpass-api.de/api/interpreter", retryDelaysMs: [1000, 2000] },
@@ -93,6 +95,26 @@
       filters: []
     }
   };
+  const GEOAPIFY_CATEGORIES = {
+    fuel: ["service.vehicle.fuel"],
+    fastfood: ["catering.fast_food"],
+    restaurants: ["catering.restaurant", "catering.cafe"],
+    hotels: ["accommodation"],
+    restareas: [],
+    attractions: ["tourism", "entertainment", "leisure", "natural", "national_park"]
+  };
+  const GEOAPIFY_NAMED_SEARCH_CATEGORIES = [
+    "commercial",
+    "service.vehicle.fuel",
+    "catering",
+    "accommodation",
+    "tourism",
+    "leisure",
+    "entertainment",
+    "natural",
+    "national_park",
+    "parking"
+  ];
   const $ = (selector) => document.querySelector(selector);
   const $$ = (selector) => Array.from(document.querySelectorAll(selector));
 
@@ -107,7 +129,9 @@
   let placeResultsCategory = null;
   let placeResultsQuery = "";
   let placeResultsRadius = null;
+  let placeResultsProvider = "";
   let placeSearchStatus = "Search near your planned route to see nearby options and map pins.";
+  let geoapifyApiKey = "";
   let selectedPlaceCategory = "fuel";
   let selectedPlaceId = null;
   let selectedDetour = null;
@@ -1610,6 +1634,175 @@
     return `[out:json][timeout:25];\n(\n${clauses.join("\n")}\n);\nout center tags;`;
   }
 
+  function renderGeoapifyKeyStatus(message, isError = false) {
+    const status = $("#geoapify-key-status");
+    if (status) {
+      status.textContent = message;
+      status.classList.toggle("error", isError);
+    }
+    const clearButton = $("#clear-geoapify-key");
+    if (clearButton) clearButton.disabled = !geoapifyApiKey;
+    const provider = $("#place-provider");
+    if (provider) {
+      provider.textContent = geoapifyApiKey
+        ? "Geoapify → OpenStreetMap → Photon"
+        : "OpenStreetMap → Photon (Geoapify optional)";
+    }
+  }
+
+  function initializeGeoapifyKeySettings() {
+    try {
+      geoapifyApiKey = localStorage.getItem(GEOAPIFY_API_KEY_STORAGE) || "";
+      $("#geoapify-api-key").value = geoapifyApiKey;
+      renderGeoapifyKeyStatus(geoapifyApiKey
+        ? "Key saved in this browser. Searches will try Geoapify first."
+        : "No key saved. Searches will use the public fallback services.");
+    } catch (error) {
+      geoapifyApiKey = "";
+      renderGeoapifyKeyStatus(`Geoapify key could not be read from this browser: ${error.message}`, true);
+    }
+  }
+
+  function saveGeoapifyApiKey() {
+    const key = $("#geoapify-api-key").value.trim();
+    if (!key) {
+      renderGeoapifyKeyStatus("Enter a Geoapify API key before saving it.", true);
+      return;
+    }
+    try {
+      localStorage.setItem(GEOAPIFY_API_KEY_STORAGE, key);
+      geoapifyApiKey = key;
+      renderGeoapifyKeyStatus("Key saved in this browser. Restrict it to this app's origin in Geoapify.");
+    } catch (error) {
+      renderGeoapifyKeyStatus(`Geoapify key could not be saved in this browser: ${error.message}`, true);
+    }
+  }
+
+  function clearGeoapifyApiKey() {
+    try {
+      localStorage.removeItem(GEOAPIFY_API_KEY_STORAGE);
+      geoapifyApiKey = "";
+      $("#geoapify-api-key").value = "";
+      renderGeoapifyKeyStatus("Geoapify key removed. Searches will use the public fallback services.");
+    } catch (error) {
+      renderGeoapifyKeyStatus(`Geoapify key could not be removed from this browser: ${error.message}`, true);
+    }
+  }
+
+  async function fetchGeoapifyPlaces(searchText, routeSamples, radiusMiles, category) {
+    const categories = searchText
+      ? GEOAPIFY_NAMED_SEARCH_CATEGORIES
+      : GEOAPIFY_CATEGORIES[category] || [];
+    if (!geoapifyApiKey || !categories.length || routeSamples.length < 2) return [];
+
+    const terms = searchText ? getPlaceSearchTerms(searchText) : [""];
+    const geometry = {
+      type: "LineString",
+      coordinates: routeSamples.map(([lat, lon]) => [lon, lat])
+    };
+    const requests = terms.map(async (term) => {
+      const requestBody = {
+        categories,
+        filter: {
+          type: "polyline",
+          geometry,
+          buffer: Math.round(radiusMiles * 1609.344)
+        },
+        limit: 500,
+        lang: "en"
+      };
+      if (term) requestBody.name = term;
+      const response = await fetch(GEOAPIFY_ENDPOINT, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "X-API-Key": geoapifyApiKey
+        },
+        body: JSON.stringify(requestBody),
+        signal: AbortSignal.timeout(15000)
+      });
+      const body = await response.text();
+      let result = null;
+      try {
+        result = JSON.parse(body);
+      } catch {
+        if (response.ok) throw new Error("returned malformed JSON.");
+      }
+      if (!response.ok) {
+        const detail = String(result?.message || result?.error || body.replace(/<[^>]*>/g, " "))
+          .replace(/\s+/g, " ").trim().slice(0, 180);
+        throw new Error(`HTTP ${response.status}${detail ? `: ${detail}` : ""}`);
+      }
+      if (!result || !Array.isArray(result.features)) {
+        throw new Error("returned incomplete place data.");
+      }
+      return result.features;
+    });
+    const outcomes = await Promise.allSettled(requests);
+    const features = [];
+    const failures = [];
+    outcomes.forEach((outcome) => {
+      if (outcome.status === "fulfilled") features.push(...outcome.value);
+      else failures.push(outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason));
+    });
+    if (!features.length && failures.length) throw new Error(failures.join(" | "));
+    return features;
+  }
+
+  function parseGeoapifyPlaces(features, category, routePoints, radiusMiles, searchText) {
+    const elements = features.map((feature, index) => {
+      const properties = feature?.properties || {};
+      const coordinates = feature?.geometry?.coordinates || [];
+      const lat = Number(coordinates[1]);
+      const lon = Number(coordinates[0]);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+
+      const raw = properties.datasource?.raw || {};
+      const categories = Array.isArray(properties.categories)
+        ? properties.categories.filter((value) => typeof value === "string")
+        : [];
+      const tags = {};
+      const setTag = (key, value) => {
+        if (typeof value === "string" && value.trim()) tags[key] = value.trim();
+      };
+      setTag("name", properties.name);
+      setTag("brand", properties.brand || raw.brand);
+      setTag("operator", properties.operator || raw.operator);
+      setTag("addr:housenumber", properties.housenumber);
+      setTag("addr:street", properties.street);
+      setTag("addr:city", properties.city);
+      setTag("addr:state", properties.state);
+
+      if (categories.includes("service.vehicle.fuel")) tags.amenity = "fuel";
+      else if (categories.some((value) => value.startsWith("catering.fast_food"))) tags.amenity = "fast_food";
+      else if (categories.some((value) => value.startsWith("catering.restaurant"))) tags.amenity = "restaurant";
+      else if (categories.some((value) => value.startsWith("catering.cafe"))) tags.amenity = "cafe";
+      else if (categories.some((value) => value === "accommodation" || value.startsWith("accommodation."))) {
+        const accommodation = categories.find((value) =>
+          value === "accommodation" || value.startsWith("accommodation."));
+        const accommodationType = accommodation.includes(".") ? accommodation.split(".").pop() : "hotel";
+        tags.tourism = /^(hotel|motel|hostel|guest_house)$/.test(accommodationType)
+          ? accommodationType
+          : "hotel";
+      } else if (categories.some((value) => ["tourism", "entertainment", "leisure", "natural", "national_park"].includes(value) ||
+          value.startsWith("tourism.") ||
+          value.startsWith("entertainment.") || value.startsWith("leisure.") ||
+          value.startsWith("natural."))) {
+        tags.tourism = "attraction";
+      }
+
+      return {
+        type: "geoapify",
+        id: properties.place_id || feature.id || index,
+        lat,
+        lon,
+        tags
+      };
+    }).filter(Boolean);
+    return parseNearbyPlaces(elements, category, routePoints, radiusMiles, searchText);
+  }
+
   async function fetchNearbyPlaces(queryText) {
     const failures = [];
     let emptyResult = null;
@@ -1864,6 +2057,9 @@
     const radiusMiles = Number($("#place-radius").value);
     const searchText = $("#place-query").value.trim().replace(/[\u0000-\u001f]/g, "").slice(0, 80);
     const token = ++placeSearchToken;
+    let usedGeoapify = false;
+    let geoapifyAttempted = false;
+    let geoapifyHadNoMatches = false;
     let usedPhotonFallback = false;
     setLoading(button, true, "Searching…");
     placeSearchStatus = `Searching for ${PLACE_CATEGORIES[category].label.toLowerCase()} within ${formatDistance(radiusMiles)} of the route.`;
@@ -1872,19 +2068,37 @@
       const routePoints = getRoutePolyline();
       const samples = sampleRoutePolyline(routePoints, radiusMiles);
       const queryText = buildOverpassQuery(samples, Math.round(radiusMiles * 1609.344), category, searchText);
+      let geoapifyError = null;
+      let allPlaces = [];
+      geoapifyAttempted = Boolean(geoapifyApiKey &&
+        (searchText || (GEOAPIFY_CATEGORIES[category] || []).length));
+      if (geoapifyAttempted) {
+        try {
+          const features = await fetchGeoapifyPlaces(searchText, samples, radiusMiles, category);
+          if (token !== placeSearchToken) return;
+          allPlaces = parseGeoapifyPlaces(features, category, routePoints, radiusMiles, searchText);
+          usedGeoapify = allPlaces.length > 0;
+          geoapifyHadNoMatches = !usedGeoapify;
+        } catch (error) {
+          geoapifyError = error;
+        }
+      }
+
       let overpassResult = null;
       let overpassError = null;
-      try {
-        overpassResult = await fetchNearbyPlaces(queryText);
-      } catch (error) {
-        overpassError = error;
+      if (!allPlaces.length) {
+        try {
+          overpassResult = await fetchNearbyPlaces(queryText);
+        } catch (error) {
+          overpassError = error;
+        }
       }
       if (token !== placeSearchToken) return;
-      let allPlaces = overpassResult
-        ? parseNearbyPlaces(overpassResult.elements, category, routePoints, radiusMiles, searchText)
-        : [];
+      if (!allPlaces.length && overpassResult) {
+        allPlaces = parseNearbyPlaces(overpassResult.elements, category, routePoints, radiusMiles, searchText);
+      }
       let photonError = null;
-      if (searchText && !allPlaces.length) {
+      if (!allPlaces.length && searchText) {
         try {
           const photonElements = await fetchPhotonPlaces(searchText, samples, radiusMiles);
           if (token !== placeSearchToken) return;
@@ -1894,30 +2108,39 @@
           photonError = error;
         }
       }
-      if (!searchText && overpassError) throw overpassError;
-      if (searchText && !allPlaces.length) {
-        if (overpassError) {
-          const photonFailure = photonError
-            ? ` Photon search failed: ${photonError.message}`
-            : " Photon search returned no matching places.";
-          throw new Error(`OpenStreetMap search failed: ${overpassError.message}.${photonFailure}`);
-        }
-        if (photonError) throw photonError;
+      if (!allPlaces.length) {
+        const failures = [];
+        if (geoapifyError) failures.push(`Geoapify search failed: ${geoapifyError.message}`);
+        if (overpassError) failures.push(`OpenStreetMap search failed: ${overpassError.message}`);
+        if (photonError) failures.push(`Photon search failed: ${photonError.message}`);
+        if (failures.length) throw new Error(failures.join(" | "));
       }
       nearbyPlaces = allPlaces.slice(0, MAX_NEARBY_PLACES);
       placeResultsCategory = category;
       placeResultsQuery = searchText;
       placeResultsRadius = radiusMiles;
+      placeResultsProvider = usedGeoapify ? "Geoapify" : usedPhotonFallback ? "Photon" : "OpenStreetMap";
       placeSearchStatus = nearbyPlaces.length
         ? allPlaces.length > MAX_NEARBY_PLACES
           ? `Showing the ${MAX_NEARBY_PLACES} closest results from ${allPlaces.length} places found. Select a map pin or estimate a detour from the list.`
           : `Found ${nearbyPlaces.length} ${nearbyPlaces.length === 1 ? "place" : "places"}. Select a map pin or estimate a detour from the list.`
         : "No places were found in this route corridor. Try a wider search corridor or another category.";
+      if (nearbyPlaces.length) placeSearchStatus += ` Results provided through ${placeResultsProvider}.`;
+      if (geoapifyError && !usedGeoapify) {
+        placeSearchStatus += ` Geoapify failed (${geoapifyError.message}); ${
+          nearbyPlaces.length ? "fallback results are shown." : "fallback services were checked."
+        }`;
+      } else if (geoapifyAttempted && geoapifyHadNoMatches && !usedGeoapify) {
+        placeSearchStatus += " Geoapify returned no in-corridor matches; fallback services were checked.";
+      } else if (nearbyPlaces.length && !geoapifyApiKey) {
+        placeSearchStatus += " Geoapify is not configured in this browser; public fallbacks were used.";
+      } else if (geoapifyApiKey && !searchText && !(GEOAPIFY_CATEGORIES[category] || []).length) {
+        placeSearchStatus += " Geoapify has no rest-area category; OpenStreetMap was used.";
+      }
       if (!window.L) placeSearchStatus += " Map pins are unavailable because the map library did not load.";
       if (state.route.status !== "live" || !state.route.geometry?.length) {
         placeSearchStatus += " The search follows a straight-line estimate between trip locations, not live road geometry.";
       }
-      if (usedPhotonFallback) placeSearchStatus += " Results provided through Photon.";
       renderPlacesList();
       renderMap(false);
     } catch (error) {
@@ -2593,6 +2816,8 @@
       renderMap(false);
     });
     $("#find-places").addEventListener("click", searchNearbyPlaces);
+    $("#save-geoapify-key").addEventListener("click", saveGeoapifyApiKey);
+    $("#clear-geoapify-key").addEventListener("click", clearGeoapifyApiKey);
     document.addEventListener("change", (event) => {
       if (event.target.matches("[data-packing-id]")) handleInput(event);
     });
@@ -2615,6 +2840,7 @@
     savedTrips = getSavedTrips();
     setupEvents();
     setupNavigation();
+    initializeGeoapifyKeySettings();
     initMap();
     renderAll();
     loadVehicleYears();

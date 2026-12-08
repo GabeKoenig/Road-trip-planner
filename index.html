@@ -158,7 +158,7 @@
                     <p class="eyebrow eyebrow-muted">PLACES NEAR YOUR ROUTE</p>
                     <h3 id="place-finder-title">Find a stop</h3>
                   </div>
-                  <span class="place-provider">OpenStreetMap data</span>
+                  <span class="place-provider" id="place-provider">OpenStreetMap → Photon (Geoapify optional)</span>
                 </div>
                 <div class="place-categories" id="place-categories" role="group" aria-label="Place category">
                   <button type="button" class="place-category" data-place-category="fuel" aria-pressed="true">Gas stations</button>
@@ -182,6 +182,20 @@
                   </label>
                   <button class="button button-dark button-small" id="find-places" type="button">Find places</button>
                 </div>
+                <details class="place-key-settings">
+                  <summary>Geoapify API key (optional)</summary>
+                  <p class="place-key-help">Add a key to try Geoapify before the public fallbacks. It is stored only in this browser and sent directly to Geoapify. Restrict the key to this app's origin in your <a href="https://myprojects.geoapify.com/" target="_blank" rel="noopener noreferrer">Geoapify dashboard</a>.</p>
+                  <div class="place-key-controls">
+                    <label class="field-label" for="geoapify-api-key">API key
+                      <input id="geoapify-api-key" type="password" autocomplete="off" spellcheck="false">
+                    </label>
+                    <div class="place-key-actions">
+                      <button class="button button-outline button-small" id="save-geoapify-key" type="button">Save key</button>
+                      <button class="button button-outline button-small" id="clear-geoapify-key" type="button" disabled>Clear key</button>
+                    </div>
+                  </div>
+                  <p class="place-key-status" id="geoapify-key-status" role="status" aria-live="polite">No key saved. Searches will use the public fallback services.</p>
+                </details>
                 <p class="place-status" id="place-status" role="status" aria-live="polite">Search near your planned route to see nearby options and map pins.</p>
                 <div class="place-results-label" id="place-results-label"></div>
                 <div class="place-results" id="place-results"></div>
