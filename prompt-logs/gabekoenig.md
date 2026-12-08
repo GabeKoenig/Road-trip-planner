@@ -196,3 +196,10 @@
 
 **Summary of response:** Compared hosted POI APIs and an open places dataset for route-corridor business search. Recommended Geoapify as a practical hosted option while noting its API-key, quota, and attribution requirements; also described HERE, Google Places policy considerations, and Overture's snapshot-based data. No app code was changed.
 **Files changed:** `prompt-logs/gabekoenig.md`
+
+## 2026-12-08 11:14 (local time)
+**Prompt:**
+> Ok try geoapify first and if that doesnt work, then move onto the next ones
+
+**Summary of response:** Confirmed Geoapify requires an API key and found the app is a static site without a credential configuration or backend. Asked how the key should be provided before implementing the provider fallback chain, without asking the user to disclose the key in chat.
+**Files changed:** `prompt-logs/gabekoenig.md`
