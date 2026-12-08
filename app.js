@@ -10,6 +10,7 @@
   const MAX_NEARBY_PLACES = 100;
   const EPA_VEHICLE_API = "https://www.fueleconomy.gov/ws/rest/vehicle";
   const OVERPASS_ENDPOINTS = [
+    { name: "OpenStreetMap Overpass API", url: "https://overpass-api.de/api/interpreter" },
     { name: "OpenStreetMap France", url: "https://overpass.openstreetmap.fr/api/interpreter" },
     { name: "OpenStreetMap Switzerland", url: "https://overpass.osm.ch/api/interpreter" }
   ];
