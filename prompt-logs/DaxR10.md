@@ -38,3 +38,9 @@
 
 **Summary of response:** Added route distance beneath each drive-time label in the At a Glance timeline, using the app's existing distance units and route-leg data.
 **Files changed:** app.js, styles.css, prompt-logs/DaxR10.md
+## 2026-12-08 12:29 (MST)
+**Prompt:**
+> under "at a glance" can you make , "max driving stretch" an optional thing?
+
+**Summary of response:** Added a “No limit” option for Max driving stretch and disabled stretch warnings and the minimum-break control when no limit is selected.
+**Files changed:** index.html, app.js, styles.css, prompt-logs/DaxR10.md

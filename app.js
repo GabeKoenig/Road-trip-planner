@@ -585,7 +585,7 @@
         duration: `Drive ${formatDuration(leg.durationSeconds)}`,
         distanceMiles: leg.distanceMiles
       });
-      if (continuousSeconds > state.maxDrivingHours * 3600) {
+      if (state.maxDrivingHours !== null && continuousSeconds > (state.maxDrivingHours || 2) * 3600) {
         breakExceededAt.push(stop.name || "your next stop");
       }
       if (Number(stop.durationMinutes) >= state.minimumBreakMinutes && ["rest", "meal", "fuel", "overnight", "custom"].includes(stop.type)) {
@@ -606,7 +606,7 @@
       duration: `Drive ${formatDuration(finalLeg.durationSeconds)}`,
       distanceMiles: finalLeg.distanceMiles
     });
-    if (continuousSeconds > state.maxDrivingHours * 3600) {
+    if (state.maxDrivingHours !== null && continuousSeconds > (state.maxDrivingHours || 2) * 3600) {
       breakExceededAt.push(state.destination.name || "your destination");
     }
 
@@ -1050,8 +1050,9 @@
     $("#destination-name").value = state.destination.name || "";
     $("#departure-time").value = state.departureTime || "";
     $("#route-preference").value = state.routePreference || "fastest";
-    $("#max-driving").value = String(state.maxDrivingHours || 2);
+    $("#max-driving").value = state.maxDrivingHours === null ? "" : String(state.maxDrivingHours || 2);
     $("#minimum-break").value = String(state.minimumBreakMinutes || 15);
+    $("#minimum-break").disabled = state.maxDrivingHours == null;
     $("#unit-system").value = state.units || "us";
     $("#fuel-economy").value = Number.isFinite(state.vehicle.fuelEconomyMpg)
       ? formatNumber(displayEconomy(state.vehicle.fuelEconomyMpg), 1)
@@ -1134,7 +1135,10 @@
     }
     if (id === "departure-time") state.departureTime = input.value;
     if (id === "route-preference") state.routePreference = input.value;
-    if (id === "max-driving") state.maxDrivingHours = Number(input.value) || 2;
+    if (id === "max-driving") {
+      state.maxDrivingHours = input.value === "" ? null : Number(input.value);
+      $("#minimum-break").disabled = state.maxDrivingHours == null;
+    }
     if (id === "minimum-break") state.minimumBreakMinutes = Number(input.value) || 15;
     if (id === "fuel-economy") {
       state.vehicle.fuelEconomyMpg = readFuelEconomy();
