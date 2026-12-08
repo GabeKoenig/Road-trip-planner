@@ -189,3 +189,10 @@
 
 **Summary of response:** Explained that the error means the public search providers timed out, failed to connect, or returned no matching data. The app tried its Overpass fallbacks and Photon, but none supplied a place result for this search; this is consistent with unstable public-service availability.
 **Files changed:** `prompt-logs/gabekoenig.md`
+
+## 2026-12-08 11:10 (local time)
+**Prompt:**
+> Are there other sources to get that information from?
+
+**Summary of response:** Compared hosted POI APIs and an open places dataset for route-corridor business search. Recommended Geoapify as a practical hosted option while noting its API-key, quota, and attribution requirements; also described HERE, Google Places policy considerations, and Overture's snapshot-based data. No app code was changed.
+**Files changed:** `prompt-logs/gabekoenig.md`
