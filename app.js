@@ -1652,39 +1652,40 @@
     throw new Error(`All public place-search services failed. ${failures.join(" | ")}`);
   }
 
-  function getPhotonSearchRegions(routeSamples, radiusMiles) {
-    const regionCount = Math.min(8, Math.max(1, Math.ceil((routeSamples.length - 1) / 8)));
+  function getPhotonSearchRegion(routeSamples, radiusMiles) {
     const latitudeBuffer = (radiusMiles + 1) / 69.1;
-    return Array.from({ length: regionCount }, (_, index) => {
-      const start = Math.floor(index * (routeSamples.length - 1) / regionCount);
-      const end = Math.floor((index + 1) * (routeSamples.length - 1) / regionCount);
-      const points = routeSamples.slice(start, end + 1);
-      const latitudes = points.map(([lat]) => lat);
-      const longitudes = points.map(([, lon]) => lon);
-      const minLat = Math.min(...latitudes);
-      const maxLat = Math.max(...latitudes);
-      const middleLat = (minLat + maxLat) / 2;
-      const longitudeBuffer = (radiusMiles + 1) /
-        Math.max(0.1, 69.1 * Math.cos(middleLat * Math.PI / 180));
-      const minLon = Math.min(...longitudes) - longitudeBuffer;
-      const maxLon = Math.max(...longitudes) + longitudeBuffer;
-      return [
+    const latitudes = routeSamples.map(([lat]) => lat);
+    const longitudes = routeSamples.map(([, lon]) => lon);
+    const minLat = Math.min(...latitudes);
+    const maxLat = Math.max(...latitudes);
+    const middleLat = (minLat + maxLat) / 2;
+    const longitudeBuffer = (radiusMiles + 1) /
+      Math.max(0.1, 69.1 * Math.cos(middleLat * Math.PI / 180));
+    const minLon = Math.min(...longitudes) - longitudeBuffer;
+    const maxLon = Math.max(...longitudes) + longitudeBuffer;
+    const center = routeSamples[Math.floor((routeSamples.length - 1) / 2)];
+    return {
+      bbox: [
         Math.max(-180, minLon),
         Math.max(-90, minLat - latitudeBuffer),
         Math.min(180, maxLon),
         Math.min(90, maxLat + latitudeBuffer)
-      ].join(",");
-    });
+      ].join(","),
+      lat: center[0],
+      lon: center[1]
+    };
   }
 
   async function fetchPhotonPlaces(searchText, routeSamples, radiusMiles) {
     const terms = getPlaceSearchTerms(searchText);
-    const regions = getPhotonSearchRegions(routeSamples, radiusMiles);
-    const requests = regions.flatMap((bbox) => terms.map(async (term) => {
+    const region = getPhotonSearchRegion(routeSamples, radiusMiles);
+    const requests = terms.map(async (term) => {
       const params = new URLSearchParams({
         q: term,
-        bbox,
-        limit: "20",
+        bbox: region.bbox,
+        lat: String(region.lat),
+        lon: String(region.lon),
+        limit: "50",
         lang: "en"
       });
       const response = await fetch(`${PHOTON_ENDPOINT}?${params}`, {
@@ -1717,7 +1718,7 @@
         const id = properties.osm_id ?? `photon-${lat.toFixed(5)}-${lon.toFixed(5)}`;
         return { type, id, lat, lon, tags };
       });
-    }));
+    });
     const results = await Promise.allSettled(requests);
     const elements = [];
     const failures = [];
