@@ -50,3 +50,10 @@
 
 **Summary of response:** Replacing the prefilled Kettleman City stop with an editable blank stop entry in the demo state, so users can enter their own location.
 **Files changed:** app.js, prompt-logs/DaxR10.md
+
+## 2026-12-08 12:39 (local time)
+**Prompt:**
+> also, under "stops along the way" where I type in location, could you say with a small title above it, destination, or location with an empty bar to type in my location.
+
+**Summary of response:** Updating the stop-location field to show a small destination/location label and an empty editable input.
+**Files changed:** app.js, styles.css, prompt-logs/DaxR10.md

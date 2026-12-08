@@ -582,10 +582,9 @@
         name: stop.name || "Planned stop",
         detail: `${STOP_LABELS[stop.type] || "Stop"} · ${formatStopDuration(stop.durationMinutes)}`,
         time: arrival,
-        duration: `Drive ${formatDuration(leg.durationSeconds)}`,
-        distanceMiles: leg.distanceMiles
+        duration: `Drive ${formatDuration(leg.durationSeconds)}`
       });
-      if (state.maxDrivingHours !== null && continuousSeconds > (state.maxDrivingHours || 2) * 3600) {
+      if (continuousSeconds > state.maxDrivingHours * 3600) {
         breakExceededAt.push(stop.name || "your next stop");
       }
       if (Number(stop.durationMinutes) >= state.minimumBreakMinutes && ["rest", "meal", "fuel", "overnight", "custom"].includes(stop.type)) {
@@ -594,7 +593,7 @@
       elapsedSeconds += Math.max(0, Number(stop.durationMinutes) || 0) * 60;
     });
 
-    const finalLeg = legs[legs.length - 1] || { durationSeconds: 0, distanceMiles: 0 };
+    const finalLeg = legs[legs.length - 1] || { durationSeconds: 0 };
     elapsedSeconds += finalLeg.durationSeconds;
     continuousSeconds += finalLeg.durationSeconds;
     const arrival = new Date(departure.getTime() + elapsedSeconds * 1000);
@@ -603,10 +602,9 @@
       name: state.destination.name || "Destination",
       detail: "Trip arrival",
       time: arrival,
-      duration: `Drive ${formatDuration(finalLeg.durationSeconds)}`,
-      distanceMiles: finalLeg.distanceMiles
+      duration: `Drive ${formatDuration(finalLeg.durationSeconds)}`
     });
-    if (state.maxDrivingHours !== null && continuousSeconds > (state.maxDrivingHours || 2) * 3600) {
+    if (continuousSeconds > state.maxDrivingHours * 3600) {
       breakExceededAt.push(state.destination.name || "your destination");
     }
 
@@ -629,12 +627,7 @@
       if (point.duration) {
         const duration = document.createElement("span");
         duration.className = "timeline-duration";
-        const driveTime = document.createElement("span");
-        driveTime.textContent = point.duration;
-        const distance = document.createElement("span");
-        distance.className = "timeline-distance";
-        distance.textContent = formatDistance(point.distanceMiles);
-        duration.append(driveTime, distance);
+        duration.textContent = point.duration;
         row.append(duration);
       }
       rows.append(row);
@@ -667,13 +660,19 @@
       marker.textContent = stop.type === "fuel" ? "⛽" : stop.type === "meal" ? "◒" : stop.type === "overnight" ? "⌂" : "⌖";
       const main = document.createElement("div");
       main.className = "stop-main";
+      const nameLabel = document.createElement("label");
+      nameLabel.className = "stop-name-label";
+      nameLabel.htmlFor = `stop-name-${stop.id}`;
       const name = document.createElement("input");
       name.className = "stop-name";
+      name.id = `stop-name-${stop.id}`;
       name.value = stop.name;
       name.maxLength = 100;
-      name.placeholder = "Enter a stop location";
+      name.placeholder = "Enter a location";
       name.setAttribute("aria-label", `Stop ${index + 1} location`);
       name.dataset.stopField = "name";
+      nameLabel.textContent = "Location";
+      nameLabel.append(name);
       const sub = document.createElement("div");
       sub.className = "stop-sub";
       const type = document.createElement("select");
@@ -688,7 +687,7 @@
         type.append(option);
       });
       sub.append(type);
-      main.append(name, sub);
+      main.append(nameLabel, sub);
 
       const duration = document.createElement("label");
       duration.className = "stop-duration";
@@ -1051,9 +1050,8 @@
     $("#destination-name").value = state.destination.name || "";
     $("#departure-time").value = state.departureTime || "";
     $("#route-preference").value = state.routePreference || "fastest";
-    $("#max-driving").value = state.maxDrivingHours === null ? "" : String(state.maxDrivingHours || 2);
+    $("#max-driving").value = String(state.maxDrivingHours || 2);
     $("#minimum-break").value = String(state.minimumBreakMinutes || 15);
-    $("#minimum-break").disabled = state.maxDrivingHours == null;
     $("#unit-system").value = state.units || "us";
     $("#fuel-economy").value = Number.isFinite(state.vehicle.fuelEconomyMpg)
       ? formatNumber(displayEconomy(state.vehicle.fuelEconomyMpg), 1)
@@ -1136,10 +1134,7 @@
     }
     if (id === "departure-time") state.departureTime = input.value;
     if (id === "route-preference") state.routePreference = input.value;
-    if (id === "max-driving") {
-      state.maxDrivingHours = input.value === "" ? null : Number(input.value);
-      $("#minimum-break").disabled = state.maxDrivingHours == null;
-    }
+    if (id === "max-driving") state.maxDrivingHours = Number(input.value) || 2;
     if (id === "minimum-break") state.minimumBreakMinutes = Number(input.value) || 15;
     if (id === "fuel-economy") {
       state.vehicle.fuelEconomyMpg = readFuelEconomy();
