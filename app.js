@@ -582,7 +582,8 @@
         name: stop.name || "Planned stop",
         detail: `${STOP_LABELS[stop.type] || "Stop"} · ${formatStopDuration(stop.durationMinutes)}`,
         time: arrival,
-        duration: `Drive ${formatDuration(leg.durationSeconds)}`
+        duration: `Drive ${formatDuration(leg.durationSeconds)}`,
+        distanceMiles: leg.distanceMiles
       });
       if (continuousSeconds > state.maxDrivingHours * 3600) {
         breakExceededAt.push(stop.name || "your next stop");
@@ -593,7 +594,7 @@
       elapsedSeconds += Math.max(0, Number(stop.durationMinutes) || 0) * 60;
     });
 
-    const finalLeg = legs[legs.length - 1] || { durationSeconds: 0 };
+    const finalLeg = legs[legs.length - 1] || { durationSeconds: 0, distanceMiles: 0 };
     elapsedSeconds += finalLeg.durationSeconds;
     continuousSeconds += finalLeg.durationSeconds;
     const arrival = new Date(departure.getTime() + elapsedSeconds * 1000);
@@ -602,7 +603,8 @@
       name: state.destination.name || "Destination",
       detail: "Trip arrival",
       time: arrival,
-      duration: `Drive ${formatDuration(finalLeg.durationSeconds)}`
+      duration: `Drive ${formatDuration(finalLeg.durationSeconds)}`,
+      distanceMiles: finalLeg.distanceMiles
     });
     if (continuousSeconds > state.maxDrivingHours * 3600) {
       breakExceededAt.push(state.destination.name || "your destination");
@@ -627,7 +629,12 @@
       if (point.duration) {
         const duration = document.createElement("span");
         duration.className = "timeline-duration";
-        duration.textContent = point.duration;
+        const driveTime = document.createElement("span");
+        driveTime.textContent = point.duration;
+        const distance = document.createElement("span");
+        distance.className = "timeline-distance";
+        distance.textContent = formatDistance(point.distanceMiles);
+        duration.append(driveTime, distance);
         row.append(duration);
       }
       rows.append(row);

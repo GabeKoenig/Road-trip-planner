@@ -260,7 +260,8 @@ h2 { margin: 0; color: #283a30; font-family: "Playfair Display", Georgia, serif;
 .timeline-time { color: #68776a; font-size: 9px; font-weight: 700; white-space: nowrap; }
 .timeline-place { color: #46564a; font-size: 9px; font-weight: 600; }
 .timeline-detail { display: block; margin-top: 3px; color: #99a097; font-size: 8px; font-weight: 400; }
-.timeline-duration { color: #919990; font-size: 8px; white-space: nowrap; }
+.timeline-duration { display: grid; gap: 3px; color: #919990; font-size: 8px; text-align: right; white-space: nowrap; }
+.timeline-distance { color: #68776a; font-size: 8px; }
 .timeline-footer { display: flex; align-items: center; justify-content: space-between; margin: 5px -2px 0; padding: 12px 3px 0; border-top: 1px solid #eff0e9; color: #748075; font-size: 9px; }
 .timeline-footer-icon { margin-right: 4px; color: #9b8350; }
 .timeline-footer strong { color: #34473b; font-size: 10px; }

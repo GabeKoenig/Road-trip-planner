@@ -32,3 +32,9 @@
 
 **Summary of response:** Stopped the local Wayfarer preview server as requested and verified that port 8000 no longer has a listener.
 **Files changed:** `prompt-logs/DaxR10.md`
+## 2026-12-08 12:18 (MST)
+**Prompt:**
+> in the "at a glance" section timeline. underneath where it gives the amount of time you driven between each stop also add how many miles it is between each stop.
+
+**Summary of response:** Added route distance beneath each drive-time label in the At a Glance timeline, using the app's existing distance units and route-leg data.
+**Files changed:** app.js, styles.css, prompt-logs/DaxR10.md
