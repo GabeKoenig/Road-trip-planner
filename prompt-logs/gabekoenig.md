@@ -152,3 +152,10 @@
 
 **Summary of response:** Confirmed the search failure is at the public-provider/network layer: Overpass reported capacity and Photon could not be reached from this environment. No app code changed; choosing a new provider or backend would change the app’s deployment and privacy assumptions.
 **Files changed:** `prompt-logs/gabekoenig.md`
+
+## 2026-12-08 01:43 (local time)
+**Prompt:**
+> public
+
+**Summary of response:** Added VK Maps as a no-key Overpass fallback after the existing instances, documented the provider and route-query disclosure, and added a fixture validation case. The fixture returns an in-corridor Costco result after earlier providers fail; a live probe of VK Maps returned HTTP 504, so live availability remains unconfirmed.
+**Files changed:** `app.js`, `README.md`, `spec.md`, `prompt-logs/gabekoenig.md`

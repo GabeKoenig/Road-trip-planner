@@ -13,7 +13,8 @@
   const OVERPASS_ENDPOINTS = [
     { name: "OpenStreetMap Overpass API", url: "https://overpass-api.de/api/interpreter" },
     { name: "OpenStreetMap France", url: "https://overpass.openstreetmap.fr/api/interpreter" },
-    { name: "OpenStreetMap Switzerland", url: "https://overpass.osm.ch/api/interpreter" }
+    { name: "OpenStreetMap Switzerland", url: "https://overpass.osm.ch/api/interpreter" },
+    { name: "VK Maps Overpass API", url: "https://maps.vk.com/osm/tools/overpass/api/interpreter" }
   ];
   const MIN_VEHICLE_YEAR = 2000;
   const DEFAULT_PACKING = [
