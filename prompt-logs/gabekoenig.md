@@ -145,3 +145,10 @@
 
 **Summary of response:** Reduced Photon fallback traffic from many route-section requests to one route bounding-box request per search term, then synchronized the README and spec. I am validating the fallback behavior with corridor fixtures before committing and pushing.
 **Files changed:** `app.js`, `README.md`, `spec.md`, `prompt-logs/gabekoenig.md`
+
+## 2026-12-08 01:39 (local time)
+**Prompt:**
+> Could not search for places: OpenStreetMap search failed: Some public place-search services failed, while the available service returned no places. OpenStreetMap Overpass API: HTTP 502: # 502 Gateway Timeout This Overpass API server is currently at capacity. All query workers are busy and the request queue is full. ## What to do Retry your request using exponentia | OpenStreetMap France: Failed to fetch. Photon search failed: Photon search failed: Failed to fetch
+
+**Summary of response:** Confirmed the search failure is at the public-provider/network layer: Overpass reported capacity and Photon could not be reached from this environment. No app code changed; choosing a new provider or backend would change the app’s deployment and privacy assumptions.
+**Files changed:** `prompt-logs/gabekoenig.md`
